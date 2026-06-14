@@ -9,7 +9,7 @@ import numpy as np
 from ok.device.capture import HwndWindow, BrowserCaptureMethod, update_capture_method, NemuIpcCaptureMethod, \
     ADBCaptureMethod
 from ok.device.interaction import PostMessageInteraction, GenshinInteraction, ForegroundPostMessageInteraction, \
-    PynputInteraction, PyDirectInteraction, BrowserInteraction, ADBInteraction
+    PynputInteraction, PyDirectInteraction, SendInputInteraction, BrowserInteraction, ADBInteraction
 from ok.gui.Communicate import communicate
 from ok.util.collection import parse_ratio
 from ok.util.config import Config
@@ -43,6 +43,7 @@ class DeviceManager:
         self.browser_config = app_config.get('browser')
         self.debug = app_config.get('debug')
         self.interaction = None
+        self.unity_mcp_diagnostics = []
         self.device_dict = {}
         self.exit_event = exit_event
         self.resolution_dict = {}
@@ -91,6 +92,8 @@ class DeviceManager:
                 self.win_interaction_class = ForegroundPostMessageInteraction
             elif selected_interaction == 'Pynput':
                 self.win_interaction_class = PynputInteraction
+            elif selected_interaction == 'SendInput':
+                self.win_interaction_class = SendInputInteraction
             elif selected_interaction == 'PyDirect':
                 self.win_interaction_class = PyDirectInteraction
             elif selected_interaction:
@@ -243,9 +246,66 @@ class DeviceManager:
             if width != 0:
                 pc_device["resolution"] = f"{width}x{height}"
             self.device_dict[imei] = pc_device
+            self.update_unity_mcp_devices(pc_device)
             if imei != 'pc':
                 self.device_dict.pop('pc', None)
             return imei
+
+    def update_unity_mcp_devices(self, pc_device):
+        mcp_config = (self.windows_capture_config or {}).get('unity_mcp')
+        if not mcp_config or not pc_device:
+            return
+        for key in [key for key in self.device_dict if key.startswith('unity_mcp_')]:
+            del self.device_dict[key]
+
+        try:
+            from panghu_e2e.unity_mcp import UnityMcpClient
+            client = UnityMcpClient(
+                hosts=mcp_config.get('hosts'),
+                ports=mcp_config.get('ports', range(8766, 8776)),
+                timeout=mcp_config.get('timeout', 1.2),
+                probe_timeout=mcp_config.get('probe_timeout', 0.45),
+                expected_project_path=mcp_config.get('expected_project_path'),
+            )
+            diagnostics = client.scan_editor_states()
+        except Exception as e:
+            logger.error('update_unity_mcp_devices scan failed', e)
+            pc_device['unity_mcp_status'] = f"MCP扫描失败: {e}"
+            pc_device['unity_mcp_connected'] = False
+            pc_device['unity_mcp_mode'] = 'auto'
+            self.unity_mcp_diagnostics = []
+            return
+
+        self.unity_mcp_diagnostics = diagnostics
+        matched = [item for item in diagnostics if item.get('matches')]
+        responded = [item for item in diagnostics if item.get('responded')]
+        if matched:
+            first = matched[0]
+            pc_device['unity_mcp_status'] = f"MCP自动: 已连接 {first['host']}:{first['port']}"
+            pc_device['unity_mcp_connected'] = True
+            pc_device['unity_mcp_host'] = first['host']
+            pc_device['unity_mcp_port'] = first['port']
+            pc_device['unity_mcp_mode'] = 'auto'
+            pc_device['unity_mcp_endpoint_count'] = len(matched)
+        elif responded:
+            pc_device['unity_mcp_status'] = f"MCP自动: 未匹配PangHu，发现 {len(responded)} 个端口"
+            pc_device['unity_mcp_connected'] = False
+            pc_device['unity_mcp_mode'] = 'auto'
+        else:
+            pc_device['unity_mcp_status'] = "MCP自动: 未连接"
+            pc_device['unity_mcp_connected'] = False
+            pc_device['unity_mcp_mode'] = 'auto'
+
+        for item in matched:
+            device = dict(pc_device)
+            device['imei'] = f"unity_mcp_{pc_device.get('real_hwnd')}_{item['host']}_{item['port']}"
+            device['nick'] = f"{pc_device.get('nick') or 'Game'}"
+            device['unity_mcp_status'] = f"MCP已连接 {item['host']}:{item['port']}"
+            device['unity_mcp_connected'] = True
+            device['unity_mcp_host'] = item['host']
+            device['unity_mcp_port'] = item['port']
+            device['unity_mcp_mode'] = 'manual'
+            self.device_dict[device['imei']] = device
 
     def update_browser_device(self):
         if self.browser_config and windows_graphics_available():
@@ -531,6 +591,8 @@ class DeviceManager:
                 self.win_interaction_class = ForegroundPostMessageInteraction
             elif interaction == 'Pynput':
                 self.win_interaction_class = PynputInteraction
+            elif interaction == 'SendInput':
+                self.win_interaction_class = SendInputInteraction
             elif interaction and interaction != 'PyDirect':
                 self.win_interaction_class = interaction
             else:
@@ -575,6 +637,11 @@ class DeviceManager:
             return
 
         if preferred['device'] == 'windows':
+            if self.config.get('interaction') == 'UnityGameViewInput' and not preferred.get('unity_mcp_connected'):
+                fallback = self.first_non_mcp_interaction()
+                logger.warning(f"UnityGameViewInput requires a connected PangHu MCP endpoint; fallback to {fallback}")
+                self.config['interaction'] = fallback
+                self.apply_windows_interaction(fallback)
             title = self.windows_capture_config.get('title')
             exe = self.windows_capture_config.get('exe')
             if not exe and not title and preferred.get('real_hwnd'):
@@ -640,6 +707,36 @@ class DeviceManager:
                     self.interaction.height = height
 
         communicate.adb_devices.emit(True)
+
+    def first_non_mcp_interaction(self):
+        methods = (self.windows_capture_config or {}).get('interaction', [])
+        if isinstance(methods, str):
+            methods = [methods]
+        for method in methods:
+            name = method.__name__ if isinstance(method, type) else str(method)
+            if name != 'UnityGameViewInput':
+                return method
+        return 'Pynput'
+
+    def apply_windows_interaction(self, interaction):
+        if isinstance(interaction, type):
+            self.win_interaction_class = interaction
+        elif interaction == 'PostMessage':
+            self.win_interaction_class = PostMessageInteraction
+        elif interaction == 'Genshin':
+            self.win_interaction_class = GenshinInteraction
+        elif interaction == 'ForegroundPostMessage':
+            self.win_interaction_class = ForegroundPostMessageInteraction
+        elif interaction == 'Pynput':
+            self.win_interaction_class = PynputInteraction
+        elif interaction == 'SendInput':
+            self.win_interaction_class = SendInputInteraction
+        elif interaction == 'PyDirect':
+            self.win_interaction_class = PyDirectInteraction
+        elif interaction:
+            self.win_interaction_class = interaction
+        else:
+            self.win_interaction_class = PynputInteraction
 
     def update_resolution_for_hwnd(self):
         if self.hwnd_window is not None and self.hwnd_window.frame_aspect_ratio == 0 and self.adb_capture_config:

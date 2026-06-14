@@ -38,6 +38,30 @@ pip install ok-script
 compile_i18n.cmd
 ```
 
+## 行为树任务
+
+本分支相对 `ok-oldking/ok-script:master` 的主要区别是增加了行为树任务能力。行为树适合把“识别当前界面 -> 选择动作 -> 点击/拖拽/等待 -> 继续判断”的流程写成 JSON，并在 GUI 中以节点图方式查看和编辑。
+
+行为树文件默认放在：
+
+```text
+ok_tasks/trees/*.json
+```
+
+程序启动后，每个合法 JSON 会被加载为一个普通的一次性任务，同时可以在 `Behavior Trees` 页面中新建、复制、保存、刷新和运行。内置节点包括：
+
+* `selector` / `sequence`
+* `repeat_until` / `retry` / `timeout`
+* `condition` / `action`
+* `wait` / `screenshot`
+
+内置条件和动作覆盖常见图像自动化流程，例如模板可见判断、界面识别、点击模板、相对坐标点击、相对坐标拖拽、拖拽模板到指定位置和截图诊断。项目也可以通过 `behavior_tree.registry` 注册自己的 condition/action。
+
+详细说明：
+
+* [行为树任务文档](docs/behavior_tree_tasks.md)
+* [行为树 JSON 示例](docs/examples/behavior_tree_task.json)
+
 ## 文档和示例代码
 
 * [游戏自动化入门](docs/intro_to_automation/README.md)
@@ -62,6 +86,11 @@ compile_i18n.cmd
   - [2. 多语言国际化 (i18n)](docs/after_quick_start/README.md#2-多语言国际化-i18n)
   - [3. 自动化测试](docs/after_quick_start/README.md#3-自动化测试)
   - [4. 使用 GitHub Action 自动化打包与发布](docs/after_quick_start/README.md#4-使用-github-action-自动化打包与发布)
+* [行为树任务](docs/behavior_tree_tasks.md)
+  - [JSON结构](docs/behavior_tree_tasks.md#json-结构)
+  - [内置注册项](docs/behavior_tree_tasks.md#内置注册项)
+  - [可视化编辑](docs/behavior_tree_tasks.md#可视化编辑)
+  - [行为树 JSON 示例](docs/examples/behavior_tree_task.json)
 * 开发者群: 938132715
 * pip [https://pypi.org/project/ok-script](https://pypi.org/project/ok-script)
 

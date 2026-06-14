@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "uid": "example-behavior-tree-task",
+  "name": "示例行为树任务",
+  "description": "演示截图、界面识别、拖拽和模板点击的最小结构。复制到 ok_tasks/trees 后可在行为树页继续编辑。",
+  "screens": {
+    "Home": {
+      "all": ["替换为主界面模板名"]
+    },
+    "List": {
+      "all": ["替换为列表界面模板名"],
+      "none": ["替换为加载中模板名"]
+    }
+  },
+  "root": {
+    "uid": "example-root",
+    "type": "sequence",
+    "name": "根节点",
+    "comment": "按顺序执行：先截图，再识别界面，然后按当前界面执行点击或拖拽。",
+    "children": [
+      {
+        "uid": "example-screenshot",
+        "type": "screenshot",
+        "name": "开始截图",
+        "comment": "用于记录任务开始时的界面。",
+        "params": {
+          "name": "behavior_tree_example_start"
+        }
+      },
+      {
+        "uid": "example-detect-screen",
+        "type": "action",
+        "name": "识别当前界面",
+        "params": {
+          "action": "detect_screen",
+          "allow_unknown": true
+        }
+      },
+      {
+        "uid": "example-selector",
+        "type": "selector",
+        "name": "按界面选择动作",
+        "comment": "主界面尝试点击按钮；列表界面执行拖拽；都不匹配则截图诊断。",
+        "children": [
+          {
+            "uid": "example-home-sequence",
+            "type": "sequence",
+            "name": "主界面点击",
+            "children": [
+              {
+                "uid": "example-home-visible",
+                "type": "condition",
+                "name": "是否主界面",
+                "params": {
+                  "condition": "current_screen_is",
+                  "screen": "Home",
+                  "detect": false
+                }
+              },
+              {
+                "uid": "example-click-template",
+                "type": "action",
+                "name": "点击模板",
+                "params": {
+                  "action": "click_template",
+                  "template": "替换为模板名",
+                  "threshold": 0.72,
+                  "relative_x": 0.5,
+                  "relative_y": 0.5,
+                  "after_sleep": 1
+                }
+              }
+            ]
+          },
+          {
+            "uid": "example-list-sequence",
+            "type": "sequence",
+            "name": "列表界面拖拽",
+            "children": [
+              {
+                "uid": "example-list-visible",
+                "type": "condition",
+                "name": "是否列表界面",
+                "params": {
+                  "condition": "screen_matches",
+                  "screen": "List"
+                }
+              },
+              {
+                "uid": "example-drag-list",
+                "type": "action",
+                "name": "向上拖拽列表",
+                "params": {
+                  "action": "drag_relative",
+                  "from_x": 0.5,
+                  "from_y": 0.82,
+                  "to_x": 0.5,
+                  "to_y": 0.25,
+                  "duration": 0.5,
+                  "after_sleep": 0.5
+                }
+              }
+            ]
+          },
+          {
+            "uid": "example-diagnostic-screenshot",
+            "type": "screenshot",
+            "name": "未找到模板截图",
+            "params": {
+              "name": "behavior_tree_example_not_found",
+              "show_box": true
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

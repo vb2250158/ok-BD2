@@ -418,6 +418,10 @@
             <source>Run Code</source>
             <translation>코드 실행</translation>
         </message>
+        <message>
+            <source>Behavior Trees</source>
+            <translation>행동 트리</translation>
+        </message>
     </context>
     <context>
         <name>MessageWindow</name>
@@ -2647,6 +2651,337 @@
         <message>
             <source>Select File or Folder</source>
             <translation>파일 또는 폴더 선택</translation>
+        </message>
+    </context>
+    <context>
+        <name>BehaviorTreeTab</name>
+        <message>
+            <source>New</source>
+            <translation>새로 만들기</translation>
+        </message>
+        <message>
+            <source>Copy</source>
+            <translation>복사</translation>
+        </message>
+        <message>
+            <source>Delete</source>
+            <translation>삭제</translation>
+        </message>
+        <message>
+            <source>Save</source>
+            <translation>저장</translation>
+        </message>
+        <message>
+            <source>Refresh Tasks</source>
+            <translation>작업 새로 고침</translation>
+        </message>
+        <message>
+            <source>Run Selected Task</source>
+            <translation>선택한 작업 실행</translation>
+        </message>
+        <message>
+            <source>Node</source>
+            <translation>노드</translation>
+        </message>
+        <message>
+            <source>Type</source>
+            <translation>유형</translation>
+        </message>
+        <message>
+            <source>Status</source>
+            <translation>상태</translation>
+        </message>
+        <message>
+            <source>Select a node to edit its JSON.</source>
+            <translation>JSON을 편집할 노드를 선택하세요.</translation>
+        </message>
+        <message>
+            <source>Add Child</source>
+            <translation>자식 노드 추가</translation>
+        </message>
+        <message>
+            <source>Copy Node</source>
+            <translation>노드 복사</translation>
+        </message>
+        <message>
+            <source>Remove Node</source>
+            <translation>노드 제거</translation>
+        </message>
+        <message>
+            <source>Move Up</source>
+            <translation>위로 이동</translation>
+        </message>
+        <message>
+            <source>Move Down</source>
+            <translation>아래로 이동</translation>
+        </message>
+        <message>
+            <source>Insert Template</source>
+            <translation>템플릿 삽입</translation>
+        </message>
+        <message>
+            <source>Task Name</source>
+            <translation>작업 이름</translation>
+        </message>
+        <message>
+            <source>Task Description</source>
+            <translation>작업 설명</translation>
+        </message>
+        <message>
+            <source>New Node Type</source>
+            <translation>새 노드 유형</translation>
+        </message>
+        <message>
+            <source>Template</source>
+            <translation>템플릿</translation>
+        </message>
+        <message>
+            <source>Selected Node JSON</source>
+            <translation>선택한 노드 JSON</translation>
+        </message>
+        <message>
+            <source>Last Screenshot</source>
+            <translation>최근 스크린샷</translation>
+        </message>
+        <message>
+            <source>Delete Behavior Tree</source>
+            <translation>행동 트리 삭제</translation>
+        </message>
+        <message>
+            <source>Error</source>
+            <translation>오류</translation>
+        </message>
+        <message>
+            <source>Behavior tree load errors:</source>
+            <translation>행동 트리 로드 오류:</translation>
+        </message>
+        <message>
+            <source>Selected Node</source>
+            <translation>선택한 노드</translation>
+        </message>
+        <message>
+            <source>Node Name</source>
+            <translation>노드 이름</translation>
+        </message>
+        <message>
+            <source>Node Type</source>
+            <translation>노드 유형</translation>
+        </message>
+        <message>
+            <source>Enabled</source>
+            <translation>사용</translation>
+        </message>
+        <message>
+            <source>Comment</source>
+            <translation>주석</translation>
+        </message>
+        <message>
+            <source>Parameters</source>
+            <translation>매개변수</translation>
+        </message>
+        <message>
+            <source>Advanced JSON</source>
+            <translation>고급 JSON</translation>
+        </message>
+        <message>
+            <source>Threshold</source>
+            <translation>임계값</translation>
+        </message>
+        <message>
+            <source>Box</source>
+            <translation>영역</translation>
+        </message>
+        <message>
+            <source>Horizontal Variance</source>
+            <translation>가로 허용값</translation>
+        </message>
+        <message>
+            <source>Vertical Variance</source>
+            <translation>세로 허용값</translation>
+        </message>
+        <message>
+            <source>Use Gray Scale</source>
+            <translation>그레이스케일 사용</translation>
+        </message>
+        <message>
+            <source>Screen</source>
+            <translation>화면</translation>
+        </message>
+        <message>
+            <source>Allow Unknown</source>
+            <translation>알 수 없는 화면 허용</translation>
+        </message>
+        <message>
+            <source>Times</source>
+            <translation>횟수</translation>
+        </message>
+        <message>
+            <source>Interval</source>
+            <translation>간격</translation>
+        </message>
+        <message>
+            <source>Until</source>
+            <translation>종료 상태</translation>
+        </message>
+        <message>
+            <source>Max Times</source>
+            <translation>최대 횟수</translation>
+        </message>
+        <message>
+            <source>Timeout Seconds</source>
+            <translation>시간 제한 초</translation>
+        </message>
+        <message>
+            <source>Seconds</source>
+            <translation>초</translation>
+        </message>
+        <message>
+            <source>Detect</source>
+            <translation>감지</translation>
+        </message>
+        <message>
+            <source>Condition</source>
+            <translation>조건</translation>
+        </message>
+        <message>
+            <source>Action</source>
+            <translation>동작</translation>
+        </message>
+        <message>
+            <source>Relative X</source>
+            <translation>상대 X</translation>
+        </message>
+        <message>
+            <source>Relative Y</source>
+            <translation>상대 Y</translation>
+        </message>
+        <message>
+            <source>After Sleep</source>
+            <translation>실행 후 대기</translation>
+        </message>
+        <message>
+            <source>From X</source>
+            <translation>시작 X</translation>
+        </message>
+        <message>
+            <source>From Y</source>
+            <translation>시작 Y</translation>
+        </message>
+        <message>
+            <source>To X</source>
+            <translation>끝 X</translation>
+        </message>
+        <message>
+            <source>To Y</source>
+            <translation>끝 Y</translation>
+        </message>
+        <message>
+            <source>Duration</source>
+            <translation>지속 시간</translation>
+        </message>
+        <message>
+            <source>Settle Time</source>
+            <translation>안정 대기</translation>
+        </message>
+        <message>
+            <source>Screens</source>
+            <translation>화면 목록</translation>
+        </message>
+        <message>
+            <source>Show Box</source>
+            <translation>박스 표시</translation>
+        </message>
+        <message>
+            <source>Template Annotations</source>
+            <translation>템플릿 주석 목록</translation>
+        </message>
+        <message>
+            <source>Add Template</source>
+            <translation>템플릿 추가</translation>
+        </message>
+        <message>
+            <source>Remove</source>
+            <translation>삭제</translation>
+        </message>
+        <message>
+            <source>Composite Node</source>
+            <translation>복합 노드</translation>
+        </message>
+        <message>
+            <source>Condition Node</source>
+            <translation>조건 노드</translation>
+        </message>
+        <message>
+            <source>Action Node</source>
+            <translation>동작 노드</translation>
+        </message>
+        <message>
+            <source>Decorator Node</source>
+            <translation>데코레이터 노드</translation>
+        </message>
+        <message>
+            <source>Sequence</source>
+            <translation>시퀀스</translation>
+        </message>
+        <message>
+            <source>Selector</source>
+            <translation>선택자</translation>
+        </message>
+        <message>
+            <source>Wait</source>
+            <translation>대기</translation>
+        </message>
+        <message>
+            <source>Screenshot</source>
+            <translation>스크린샷</translation>
+        </message>
+        <message>
+            <source>Repeat Until</source>
+            <translation>조건까지 반복</translation>
+        </message>
+        <message>
+            <source>Retry</source>
+            <translation>재시도</translation>
+        </message>
+        <message>
+            <source>Timeout</source>
+            <translation>시간 제한</translation>
+        </message>
+        <message>
+            <source>Search</source>
+            <translation>검색</translation>
+        </message>
+        <message>
+            <source>Source Template</source>
+            <translation>원본 템플릿</translation>
+        </message>
+        <message>
+            <source>Target Template</source>
+            <translation>대상 템플릿</translation>
+        </message>
+        <message>
+            <source>Source Relative X</source>
+            <translation>원본 상대 X</translation>
+        </message>
+        <message>
+            <source>Source Relative Y</source>
+            <translation>원본 상대 Y</translation>
+        </message>
+        <message>
+            <source>Target Relative X</source>
+            <translation>대상 상대 X</translation>
+        </message>
+        <message>
+            <source>Target Relative Y</source>
+            <translation>대상 상대 Y</translation>
+        </message>
+        <message>
+            <source>Stop Task</source>
+            <translation>작업 중지</translation>
+        </message>
+        <message>
+            <source>Min Successes</source>
+            <translation>최소 성공 횟수</translation>
         </message>
     </context>
 </TS>

@@ -14,6 +14,12 @@ class FakeTask:
     def enabled(self):
         return self._enabled
 
+    def disable(self):
+        self._enabled = False
+
+    def unpause(self):
+        pass
+
 
 class TestTaskExecutorQueue(unittest.TestCase):
     def make_executor(self, tasks):
@@ -81,6 +87,17 @@ class TestTaskExecutorQueue(unittest.TestCase):
         executor.enqueue_onetime_task(onetime_task)
 
         self.assertIs(trigger_task, executor.waiting_for_task(onetime_task))
+
+    def test_cancel_onetime_task_removes_queued_enabled_task(self):
+        task = FakeTask("OneTimeTask")
+        executor = self.make_executor([task])
+
+        task._enabled = True
+        executor.enqueue_onetime_task(task)
+
+        self.assertTrue(executor.cancel_onetime_task(task))
+        self.assertFalse(task.enabled)
+        self.assertEqual([], executor.onetime_task_queue)
 
 
 if __name__ == '__main__':

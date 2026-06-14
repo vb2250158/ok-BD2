@@ -421,7 +421,12 @@ def read_from_json(coco_json, width=-1, height=-1, hcenter_features=None, vcente
         if ok_compressed is None:
             with Image.open(image_path) as img:
                 ok_compressed = 'ok_compressed' in img.info.keys()
-        whole_image = cv2.imread(image_path)
+            if any(ord(ch) > 127 for ch in image_path):
+                whole_image = cv2.imdecode(np.fromfile(image_path, dtype=np.uint8), cv2.IMREAD_COLOR)
+            else:
+                whole_image = cv2.imread(image_path)
+            if whole_image is None:
+                whole_image = cv2.imdecode(np.fromfile(image_path, dtype=np.uint8), cv2.IMREAD_COLOR)
         if whole_image is None:
             logger.error(f'Could not read image {image_path}')
             raise ValueError(f'Could not read image {image_path}')
@@ -468,7 +473,7 @@ def read_from_json(coco_json, width=-1, height=-1, hcenter_features=None, vcente
     return feature_dict, box_dict, ok_compressed, load_success, loaded_image_keys
 
 def load_json(coco_json):
-    with open(coco_json, 'r') as file:
+    with open(coco_json, 'r', encoding='utf-8') as file:
         data = json.load(file)
         for images in data['images']:
             images['file_name'] = un_fk_label_studio_path(images['file_name'])
@@ -648,8 +653,8 @@ def compress_copy_coco(coco_json, target_folder, image_folder, generate_label_en
         annotation['area'] = w * h
 
     target_coco_json = os.path.join(target_folder, os.path.basename(coco_json))
-    with open(target_coco_json, 'w') as json_file:
-        json.dump(data, json_file, indent=4)
+    with open(target_coco_json, 'w', encoding='utf-8') as json_file:
+        json.dump(data, json_file, indent=4, ensure_ascii=False)
 
     logger.info(f'Copied COCO JSON to: {target_coco_json}')
 
@@ -812,7 +817,7 @@ def compress_coco(coco_json) -> None:
         for img_id in item['image_ids']:
             image_info_map[img_id]['file_name'] = item['final_rel']
 
-    with open(coco_json, 'w') as f:
+    with open(coco_json, 'w', encoding='utf-8') as f:
         json.dump(data, f, indent=4)
 
     for item in new_files:

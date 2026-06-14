@@ -7,6 +7,7 @@ from ok.gui.tasks.LabelAndLineEdit import LabelAndLineEdit
 from ok.gui.tasks.LabelAndMultiSelection import LabelAndMultiSelection
 from ok.gui.tasks.LabelAndSpinBox import LabelAndSpinBox
 from ok.gui.tasks.LabelAndSwitchButton import LabelAndSwitchButton
+from ok.gui.tasks.LabelAndSwitchButtons import LabelAndSwitchButtons
 from ok.gui.tasks.LabelAndTextEdit import LabelAndTextEdit
 from ok.gui.tasks.ModifyListItem import ModifyListItem
 
@@ -56,6 +57,11 @@ def config_widget(config_type, config_desc, config, key, value, task):
             if not buttons:
                 buttons = [the_type]
             return LabelAndButtons(config_desc, key, buttons)
+        elif the_type['type'] == 'switch_buttons':
+            buttons = the_type.get('buttons')
+            if not buttons:
+                buttons = []
+            return LabelAndSwitchButtons(config_desc, config, key, buttons)
         else:
             raise Exception('Unknown config type')
     if isinstance(value, bool):

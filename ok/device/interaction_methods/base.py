@@ -25,6 +25,10 @@ class BaseInteraction:
     def swipe(self, from_x, from_y, to_x, to_y, duration, settle_time=0):
         pass
 
+    def swipe_steps(self, duration, frame_ms=16, minimum=6):
+        duration_ms = int(duration * 1000) if duration < 10 else int(duration)
+        return max(minimum, int(duration_ms / frame_ms))
+
     def click(self, x=-1, y=-1, move_back=False, name=None, move=move, down_time=0.05, key="left"):
         pass
 

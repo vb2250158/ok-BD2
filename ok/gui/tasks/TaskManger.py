@@ -10,6 +10,7 @@ import sys
 from PySide6.QtCore import QFileSystemWatcher
 
 from ok import og
+from ok.task.behavior_tree import BehaviorTreeLoader, default_behavior_tree_registry, register_behavior_tree_extensions
 from ok.task.task import BaseTask, TriggerTask
 from ok.util.clazz import init_class_by_name
 from ok.util.logger import Logger
@@ -34,6 +35,23 @@ class TaskManager:
         self.imported_scripts = {}  # {file_name: {'folder': ..., 'script_name': ..., 'tasks': [...]}}
         self.scene = init_class_by_name(scene[0], scene[1]) if scene else None
         self.task_executor.scene = self.scene
+        behavior_tree_config = self.app.config.get('behavior_tree', {}) if hasattr(self.app, 'config') else {}
+        behavior_tree_registry = default_behavior_tree_registry
+        behavior_tree_extension_error = None
+        try:
+            behavior_tree_registry = register_behavior_tree_extensions(behavior_tree_config)
+        except Exception as e:
+            behavior_tree_extension_error = str(e)
+            logger.error(f"Failed to register behavior tree extensions: {e}")
+        self.behavior_tree_loader = BehaviorTreeLoader(
+            self.task_executor,
+            self.app,
+            self.scene,
+            tree_folder=behavior_tree_config.get('tree_folder') if behavior_tree_config else None,
+            registry=behavior_tree_registry,
+        )
+        if behavior_tree_extension_error:
+            self.behavior_tree_loader.errors["registry"] = behavior_tree_extension_error
         self.task_executor.trigger_tasks = self.init_tasks(trigger_tasks)
         self.task_executor.onetime_tasks = self.init_tasks(onetime_tasks)
         for task in self.task_executor.trigger_tasks:
@@ -42,6 +60,7 @@ class TaskManager:
             task.post_init()
         self.load_user_tasks()
         self.load_imported_tasks()
+        self.refresh_behavior_tree_tasks(emit=False)
         if (self.debug or self.custom_tasks_enabled) and not getattr(app, 'headless', False):
             self._init_debug_file_watcher()
 
@@ -102,6 +121,9 @@ class TaskManager:
 
     def create_task(self):
         pass
+
+    def refresh_behavior_tree_tasks(self, emit=True):
+        return self.behavior_tree_loader.refresh(emit=emit)
 
     def unload_task(self, task):
         python_file, _ = self.task_map.get(task, (None, None))

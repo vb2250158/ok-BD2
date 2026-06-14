@@ -417,6 +417,10 @@
             <source>Run Code</source>
             <translation>執行程式碼</translation>
         </message>
+        <message>
+            <source>Behavior Trees</source>
+            <translation>行為樹</translation>
+        </message>
     </context>
     <context>
         <name>MessageWindow</name>
@@ -2642,6 +2646,337 @@
         <message>
             <source>Select File or Folder</source>
             <translation>選擇檔案或資料夾</translation>
+        </message>
+    </context>
+    <context>
+        <name>BehaviorTreeTab</name>
+        <message>
+            <source>New</source>
+            <translation>新建</translation>
+        </message>
+        <message>
+            <source>Copy</source>
+            <translation>複製</translation>
+        </message>
+        <message>
+            <source>Delete</source>
+            <translation>刪除</translation>
+        </message>
+        <message>
+            <source>Save</source>
+            <translation>儲存</translation>
+        </message>
+        <message>
+            <source>Refresh Tasks</source>
+            <translation>重新整理任務</translation>
+        </message>
+        <message>
+            <source>Run Selected Task</source>
+            <translation>執行選取任務</translation>
+        </message>
+        <message>
+            <source>Node</source>
+            <translation>節點</translation>
+        </message>
+        <message>
+            <source>Type</source>
+            <translation>類型</translation>
+        </message>
+        <message>
+            <source>Status</source>
+            <translation>狀態</translation>
+        </message>
+        <message>
+            <source>Select a node to edit its JSON.</source>
+            <translation>選擇一個節點以編輯它的 JSON。</translation>
+        </message>
+        <message>
+            <source>Add Child</source>
+            <translation>新增子節點</translation>
+        </message>
+        <message>
+            <source>Copy Node</source>
+            <translation>複製節點</translation>
+        </message>
+        <message>
+            <source>Remove Node</source>
+            <translation>刪除節點</translation>
+        </message>
+        <message>
+            <source>Move Up</source>
+            <translation>上移</translation>
+        </message>
+        <message>
+            <source>Move Down</source>
+            <translation>下移</translation>
+        </message>
+        <message>
+            <source>Insert Template</source>
+            <translation>插入模板</translation>
+        </message>
+        <message>
+            <source>Task Name</source>
+            <translation>任務名稱</translation>
+        </message>
+        <message>
+            <source>Task Description</source>
+            <translation>任務說明</translation>
+        </message>
+        <message>
+            <source>New Node Type</source>
+            <translation>新節點類型</translation>
+        </message>
+        <message>
+            <source>Template</source>
+            <translation>模板</translation>
+        </message>
+        <message>
+            <source>Selected Node JSON</source>
+            <translation>選取節點 JSON</translation>
+        </message>
+        <message>
+            <source>Last Screenshot</source>
+            <translation>最近截圖</translation>
+        </message>
+        <message>
+            <source>Delete Behavior Tree</source>
+            <translation>刪除行為樹</translation>
+        </message>
+        <message>
+            <source>Error</source>
+            <translation>錯誤</translation>
+        </message>
+        <message>
+            <source>Behavior tree load errors:</source>
+            <translation>行為樹載入錯誤：</translation>
+        </message>
+        <message>
+            <source>Selected Node</source>
+            <translation>選取節點</translation>
+        </message>
+        <message>
+            <source>Node Name</source>
+            <translation>節點名稱</translation>
+        </message>
+        <message>
+            <source>Node Type</source>
+            <translation>節點類型</translation>
+        </message>
+        <message>
+            <source>Enabled</source>
+            <translation>啟用</translation>
+        </message>
+        <message>
+            <source>Comment</source>
+            <translation>註解</translation>
+        </message>
+        <message>
+            <source>Parameters</source>
+            <translation>參數</translation>
+        </message>
+        <message>
+            <source>Advanced JSON</source>
+            <translation>進階 JSON</translation>
+        </message>
+        <message>
+            <source>Threshold</source>
+            <translation>閾值</translation>
+        </message>
+        <message>
+            <source>Box</source>
+            <translation>區域</translation>
+        </message>
+        <message>
+            <source>Horizontal Variance</source>
+            <translation>水平偏移</translation>
+        </message>
+        <message>
+            <source>Vertical Variance</source>
+            <translation>垂直偏移</translation>
+        </message>
+        <message>
+            <source>Use Gray Scale</source>
+            <translation>使用灰階</translation>
+        </message>
+        <message>
+            <source>Screen</source>
+            <translation>畫面</translation>
+        </message>
+        <message>
+            <source>Allow Unknown</source>
+            <translation>允許未知畫面</translation>
+        </message>
+        <message>
+            <source>Times</source>
+            <translation>次數</translation>
+        </message>
+        <message>
+            <source>Interval</source>
+            <translation>間隔</translation>
+        </message>
+        <message>
+            <source>Until</source>
+            <translation>直到狀態</translation>
+        </message>
+        <message>
+            <source>Max Times</source>
+            <translation>最大次數</translation>
+        </message>
+        <message>
+            <source>Timeout Seconds</source>
+            <translation>逾時秒數</translation>
+        </message>
+        <message>
+            <source>Seconds</source>
+            <translation>秒數</translation>
+        </message>
+        <message>
+            <source>Detect</source>
+            <translation>偵測</translation>
+        </message>
+        <message>
+            <source>Condition</source>
+            <translation>條件</translation>
+        </message>
+        <message>
+            <source>Action</source>
+            <translation>動作</translation>
+        </message>
+        <message>
+            <source>Relative X</source>
+            <translation>相對 X</translation>
+        </message>
+        <message>
+            <source>Relative Y</source>
+            <translation>相對 Y</translation>
+        </message>
+        <message>
+            <source>After Sleep</source>
+            <translation>操作後等待</translation>
+        </message>
+        <message>
+            <source>From X</source>
+            <translation>起點 X</translation>
+        </message>
+        <message>
+            <source>From Y</source>
+            <translation>起點 Y</translation>
+        </message>
+        <message>
+            <source>To X</source>
+            <translation>終點 X</translation>
+        </message>
+        <message>
+            <source>To Y</source>
+            <translation>終點 Y</translation>
+        </message>
+        <message>
+            <source>Duration</source>
+            <translation>持續時間</translation>
+        </message>
+        <message>
+            <source>Settle Time</source>
+            <translation>穩定等待</translation>
+        </message>
+        <message>
+            <source>Screens</source>
+            <translation>畫面列表</translation>
+        </message>
+        <message>
+            <source>Show Box</source>
+            <translation>顯示框選</translation>
+        </message>
+        <message>
+            <source>Template Annotations</source>
+            <translation>模板標註列表</translation>
+        </message>
+        <message>
+            <source>Add Template</source>
+            <translation>新增模板</translation>
+        </message>
+        <message>
+            <source>Remove</source>
+            <translation>刪除</translation>
+        </message>
+        <message>
+            <source>Composite Node</source>
+            <translation>組合節點</translation>
+        </message>
+        <message>
+            <source>Condition Node</source>
+            <translation>判斷節點</translation>
+        </message>
+        <message>
+            <source>Action Node</source>
+            <translation>動作節點</translation>
+        </message>
+        <message>
+            <source>Decorator Node</source>
+            <translation>裝飾節點</translation>
+        </message>
+        <message>
+            <source>Sequence</source>
+            <translation>順序節點</translation>
+        </message>
+        <message>
+            <source>Selector</source>
+            <translation>選擇節點</translation>
+        </message>
+        <message>
+            <source>Wait</source>
+            <translation>等待</translation>
+        </message>
+        <message>
+            <source>Screenshot</source>
+            <translation>截圖</translation>
+        </message>
+        <message>
+            <source>Repeat Until</source>
+            <translation>重複直到</translation>
+        </message>
+        <message>
+            <source>Retry</source>
+            <translation>重試</translation>
+        </message>
+        <message>
+            <source>Timeout</source>
+            <translation>逾時</translation>
+        </message>
+        <message>
+            <source>Search</source>
+            <translation>搜尋</translation>
+        </message>
+        <message>
+            <source>Source Template</source>
+            <translation>來源模板</translation>
+        </message>
+        <message>
+            <source>Target Template</source>
+            <translation>目標模板</translation>
+        </message>
+        <message>
+            <source>Source Relative X</source>
+            <translation>來源相對 X</translation>
+        </message>
+        <message>
+            <source>Source Relative Y</source>
+            <translation>來源相對 Y</translation>
+        </message>
+        <message>
+            <source>Target Relative X</source>
+            <translation>目標相對 X</translation>
+        </message>
+        <message>
+            <source>Target Relative Y</source>
+            <translation>目標相對 Y</translation>
+        </message>
+        <message>
+            <source>Stop Task</source>
+            <translation>停止任務</translation>
+        </message>
+        <message>
+            <source>Min Successes</source>
+            <translation>最少成功次數</translation>
         </message>
     </context>
 </TS>

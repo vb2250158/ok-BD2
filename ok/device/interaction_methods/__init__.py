@@ -8,4 +8,5 @@ from ok.device.interaction_methods.keys import ADB_KEY_MAP, PYDIRECT_KEY_MAP, no
 from ok.device.interaction_methods.post_message import PostMessageInteraction
 from ok.device.interaction_methods.pydirect import PyDirectInteraction
 from ok.device.interaction_methods.pynput import PynputInteraction
+from ok.device.interaction_methods.send_input import SendInputInteraction
 from ok.device.interaction_methods.swipe import insert_swipe

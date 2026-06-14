@@ -29,11 +29,14 @@ class StartController(QObject):
 
     @staticmethod
     def _mark_task_enabled(task):
+        if task.running:
+            communicate.task.emit(task)
+            return
         if not task.enabled:
             task._enabled = True
             task.info_clear()
-            task.executor.enqueue_onetime_task(task)
             logger.info(f"enabled task {task}")
+        task.executor.enqueue_onetime_task(task)
         communicate.task.emit(task)
 
     def start(self, task=None, exit_after=False):

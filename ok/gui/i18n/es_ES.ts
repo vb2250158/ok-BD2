@@ -417,6 +417,10 @@
             <source>Run Code</source>
             <translation>Ejecutar código</translation>
         </message>
+        <message>
+            <source>Behavior Trees</source>
+            <translation>Árboles de comportamiento</translation>
+        </message>
     </context>
     <context>
         <name>MessageWindow</name>
@@ -2646,6 +2650,337 @@
         <message>
             <source>Select File or Folder</source>
             <translation>Seleccionar archivo o carpeta</translation>
+        </message>
+    </context>
+    <context>
+        <name>BehaviorTreeTab</name>
+        <message>
+            <source>New</source>
+            <translation>Nuevo</translation>
+        </message>
+        <message>
+            <source>Copy</source>
+            <translation>Copiar</translation>
+        </message>
+        <message>
+            <source>Delete</source>
+            <translation>Eliminar</translation>
+        </message>
+        <message>
+            <source>Save</source>
+            <translation>Guardar</translation>
+        </message>
+        <message>
+            <source>Refresh Tasks</source>
+            <translation>Actualizar tareas</translation>
+        </message>
+        <message>
+            <source>Run Selected Task</source>
+            <translation>Ejecutar tarea seleccionada</translation>
+        </message>
+        <message>
+            <source>Node</source>
+            <translation>Nodo</translation>
+        </message>
+        <message>
+            <source>Type</source>
+            <translation>Tipo</translation>
+        </message>
+        <message>
+            <source>Status</source>
+            <translation>Estado</translation>
+        </message>
+        <message>
+            <source>Select a node to edit its JSON.</source>
+            <translation>Selecciona un nodo para editar su JSON.</translation>
+        </message>
+        <message>
+            <source>Add Child</source>
+            <translation>Añadir hijo</translation>
+        </message>
+        <message>
+            <source>Copy Node</source>
+            <translation>Copiar nodo</translation>
+        </message>
+        <message>
+            <source>Remove Node</source>
+            <translation>Eliminar nodo</translation>
+        </message>
+        <message>
+            <source>Move Up</source>
+            <translation>Subir</translation>
+        </message>
+        <message>
+            <source>Move Down</source>
+            <translation>Bajar</translation>
+        </message>
+        <message>
+            <source>Insert Template</source>
+            <translation>Insertar plantilla</translation>
+        </message>
+        <message>
+            <source>Task Name</source>
+            <translation>Nombre de tarea</translation>
+        </message>
+        <message>
+            <source>Task Description</source>
+            <translation>Descripción de tarea</translation>
+        </message>
+        <message>
+            <source>New Node Type</source>
+            <translation>Nuevo tipo de nodo</translation>
+        </message>
+        <message>
+            <source>Template</source>
+            <translation>Plantilla</translation>
+        </message>
+        <message>
+            <source>Selected Node JSON</source>
+            <translation>JSON del nodo seleccionado</translation>
+        </message>
+        <message>
+            <source>Last Screenshot</source>
+            <translation>Última captura</translation>
+        </message>
+        <message>
+            <source>Delete Behavior Tree</source>
+            <translation>Eliminar árbol de comportamiento</translation>
+        </message>
+        <message>
+            <source>Error</source>
+            <translation>Error</translation>
+        </message>
+        <message>
+            <source>Behavior tree load errors:</source>
+            <translation>Errores al cargar el árbol de comportamiento:</translation>
+        </message>
+        <message>
+            <source>Selected Node</source>
+            <translation>Nodo seleccionado</translation>
+        </message>
+        <message>
+            <source>Node Name</source>
+            <translation>Nombre del nodo</translation>
+        </message>
+        <message>
+            <source>Node Type</source>
+            <translation>Tipo de nodo</translation>
+        </message>
+        <message>
+            <source>Enabled</source>
+            <translation>Activado</translation>
+        </message>
+        <message>
+            <source>Comment</source>
+            <translation>Comentario</translation>
+        </message>
+        <message>
+            <source>Parameters</source>
+            <translation>Parámetros</translation>
+        </message>
+        <message>
+            <source>Advanced JSON</source>
+            <translation>JSON avanzado</translation>
+        </message>
+        <message>
+            <source>Threshold</source>
+            <translation>Umbral</translation>
+        </message>
+        <message>
+            <source>Box</source>
+            <translation>Área</translation>
+        </message>
+        <message>
+            <source>Horizontal Variance</source>
+            <translation>Variación horizontal</translation>
+        </message>
+        <message>
+            <source>Vertical Variance</source>
+            <translation>Variación vertical</translation>
+        </message>
+        <message>
+            <source>Use Gray Scale</source>
+            <translation>Usar escala de grises</translation>
+        </message>
+        <message>
+            <source>Screen</source>
+            <translation>Pantalla</translation>
+        </message>
+        <message>
+            <source>Allow Unknown</source>
+            <translation>Permitir desconocido</translation>
+        </message>
+        <message>
+            <source>Times</source>
+            <translation>Veces</translation>
+        </message>
+        <message>
+            <source>Interval</source>
+            <translation>Intervalo</translation>
+        </message>
+        <message>
+            <source>Until</source>
+            <translation>Hasta</translation>
+        </message>
+        <message>
+            <source>Max Times</source>
+            <translation>Máximo de veces</translation>
+        </message>
+        <message>
+            <source>Timeout Seconds</source>
+            <translation>Segundos de espera</translation>
+        </message>
+        <message>
+            <source>Seconds</source>
+            <translation>Segundos</translation>
+        </message>
+        <message>
+            <source>Detect</source>
+            <translation>Detectar</translation>
+        </message>
+        <message>
+            <source>Condition</source>
+            <translation>Condición</translation>
+        </message>
+        <message>
+            <source>Action</source>
+            <translation>Acción</translation>
+        </message>
+        <message>
+            <source>Relative X</source>
+            <translation>X relativo</translation>
+        </message>
+        <message>
+            <source>Relative Y</source>
+            <translation>Y relativo</translation>
+        </message>
+        <message>
+            <source>After Sleep</source>
+            <translation>Espera posterior</translation>
+        </message>
+        <message>
+            <source>From X</source>
+            <translation>Desde X</translation>
+        </message>
+        <message>
+            <source>From Y</source>
+            <translation>Desde Y</translation>
+        </message>
+        <message>
+            <source>To X</source>
+            <translation>Hasta X</translation>
+        </message>
+        <message>
+            <source>To Y</source>
+            <translation>Hasta Y</translation>
+        </message>
+        <message>
+            <source>Duration</source>
+            <translation>Duración</translation>
+        </message>
+        <message>
+            <source>Settle Time</source>
+            <translation>Espera de estabilización</translation>
+        </message>
+        <message>
+            <source>Screens</source>
+            <translation>Pantallas</translation>
+        </message>
+        <message>
+            <source>Show Box</source>
+            <translation>Mostrar cuadro</translation>
+        </message>
+        <message>
+            <source>Template Annotations</source>
+            <translation>Lista de anotaciones de plantilla</translation>
+        </message>
+        <message>
+            <source>Add Template</source>
+            <translation>Añadir plantilla</translation>
+        </message>
+        <message>
+            <source>Remove</source>
+            <translation>Eliminar</translation>
+        </message>
+        <message>
+            <source>Composite Node</source>
+            <translation>Nodo compuesto</translation>
+        </message>
+        <message>
+            <source>Condition Node</source>
+            <translation>Nodo de condición</translation>
+        </message>
+        <message>
+            <source>Action Node</source>
+            <translation>Nodo de acción</translation>
+        </message>
+        <message>
+            <source>Decorator Node</source>
+            <translation>Nodo decorador</translation>
+        </message>
+        <message>
+            <source>Sequence</source>
+            <translation>Secuencia</translation>
+        </message>
+        <message>
+            <source>Selector</source>
+            <translation>Selector</translation>
+        </message>
+        <message>
+            <source>Wait</source>
+            <translation>Esperar</translation>
+        </message>
+        <message>
+            <source>Screenshot</source>
+            <translation>Captura</translation>
+        </message>
+        <message>
+            <source>Repeat Until</source>
+            <translation>Repetir hasta</translation>
+        </message>
+        <message>
+            <source>Retry</source>
+            <translation>Reintentar</translation>
+        </message>
+        <message>
+            <source>Timeout</source>
+            <translation>Tiempo límite</translation>
+        </message>
+        <message>
+            <source>Search</source>
+            <translation>Buscar</translation>
+        </message>
+        <message>
+            <source>Source Template</source>
+            <translation>Plantilla origen</translation>
+        </message>
+        <message>
+            <source>Target Template</source>
+            <translation>Plantilla destino</translation>
+        </message>
+        <message>
+            <source>Source Relative X</source>
+            <translation>X relativo origen</translation>
+        </message>
+        <message>
+            <source>Source Relative Y</source>
+            <translation>Y relativo origen</translation>
+        </message>
+        <message>
+            <source>Target Relative X</source>
+            <translation>X relativo destino</translation>
+        </message>
+        <message>
+            <source>Target Relative Y</source>
+            <translation>Y relativo destino</translation>
+        </message>
+        <message>
+            <source>Stop Task</source>
+            <translation>Detener tarea</translation>
+        </message>
+        <message>
+            <source>Min Successes</source>
+            <translation>Éxitos mínimos</translation>
         </message>
     </context>
 </TS>

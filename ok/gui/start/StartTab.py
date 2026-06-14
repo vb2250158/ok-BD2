@@ -132,11 +132,10 @@ class StartTab(Tab):
         self.logger.debug(f"interaction_index_changed {i} {device}")
         if device is not None:
             if device.get('device') == 'windows':
-                methods = og.device_manager.windows_capture_config.get('interaction', [])
-                if isinstance(methods, str):
-                    methods = [methods]
-                if methods and i < len(methods):
-                    og.device_manager.set_interaction(methods[i])
+                item = self.interaction_list.item(i)
+                method = item.data(Qt.UserRole) if item else None
+                if method is not None:
+                    og.device_manager.set_interaction(method)
             self.start_card.update_status()
 
     def on_overlay_boxes_toggled(self, checked):
@@ -319,6 +318,8 @@ class StartTab(Tab):
                 method = self.tr("Android")
             connected = self.tr("Connected") if device['connected'] else self.tr("Disconnected")
             item_text = f"{method} {connected}: {device.get('nick')} {device['address']} {device.get('resolution') or ''}"
+            if device.get('device') == "windows" and device.get('unity_mcp_status'):
+                item_text = f"{item_text}  |  {device.get('unity_mcp_status')}"
 
             if row < self.device_list.count():
                 # Update the existing item

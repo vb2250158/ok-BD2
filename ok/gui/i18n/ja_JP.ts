@@ -417,6 +417,10 @@
             <source>Run Code</source>
             <translation>コード実行</translation>
         </message>
+        <message>
+            <source>Behavior Trees</source>
+            <translation>ビヘイビアツリー</translation>
+        </message>
     </context>
     <context>
         <name>MessageWindow</name>
@@ -2638,6 +2642,337 @@
         <message>
             <source>Select File or Folder</source>
             <translation>ファイルまたはフォルダーを選択</translation>
+        </message>
+    </context>
+    <context>
+        <name>BehaviorTreeTab</name>
+        <message>
+            <source>New</source>
+            <translation>新規</translation>
+        </message>
+        <message>
+            <source>Copy</source>
+            <translation>コピー</translation>
+        </message>
+        <message>
+            <source>Delete</source>
+            <translation>削除</translation>
+        </message>
+        <message>
+            <source>Save</source>
+            <translation>保存</translation>
+        </message>
+        <message>
+            <source>Refresh Tasks</source>
+            <translation>タスクを更新</translation>
+        </message>
+        <message>
+            <source>Run Selected Task</source>
+            <translation>選択したタスクを実行</translation>
+        </message>
+        <message>
+            <source>Node</source>
+            <translation>ノード</translation>
+        </message>
+        <message>
+            <source>Type</source>
+            <translation>種類</translation>
+        </message>
+        <message>
+            <source>Status</source>
+            <translation>状態</translation>
+        </message>
+        <message>
+            <source>Select a node to edit its JSON.</source>
+            <translation>JSON を編集するノードを選択してください。</translation>
+        </message>
+        <message>
+            <source>Add Child</source>
+            <translation>子ノードを追加</translation>
+        </message>
+        <message>
+            <source>Copy Node</source>
+            <translation>ノードをコピー</translation>
+        </message>
+        <message>
+            <source>Remove Node</source>
+            <translation>ノードを削除</translation>
+        </message>
+        <message>
+            <source>Move Up</source>
+            <translation>上へ移動</translation>
+        </message>
+        <message>
+            <source>Move Down</source>
+            <translation>下へ移動</translation>
+        </message>
+        <message>
+            <source>Insert Template</source>
+            <translation>テンプレートを挿入</translation>
+        </message>
+        <message>
+            <source>Task Name</source>
+            <translation>タスク名</translation>
+        </message>
+        <message>
+            <source>Task Description</source>
+            <translation>タスク説明</translation>
+        </message>
+        <message>
+            <source>New Node Type</source>
+            <translation>新しいノード種類</translation>
+        </message>
+        <message>
+            <source>Template</source>
+            <translation>テンプレート</translation>
+        </message>
+        <message>
+            <source>Selected Node JSON</source>
+            <translation>選択ノード JSON</translation>
+        </message>
+        <message>
+            <source>Last Screenshot</source>
+            <translation>最新スクリーンショット</translation>
+        </message>
+        <message>
+            <source>Delete Behavior Tree</source>
+            <translation>ビヘイビアツリーを削除</translation>
+        </message>
+        <message>
+            <source>Error</source>
+            <translation>エラー</translation>
+        </message>
+        <message>
+            <source>Behavior tree load errors:</source>
+            <translation>ビヘイビアツリー読み込みエラー:</translation>
+        </message>
+        <message>
+            <source>Selected Node</source>
+            <translation>選択ノード</translation>
+        </message>
+        <message>
+            <source>Node Name</source>
+            <translation>ノード名</translation>
+        </message>
+        <message>
+            <source>Node Type</source>
+            <translation>ノード種類</translation>
+        </message>
+        <message>
+            <source>Enabled</source>
+            <translation>有効</translation>
+        </message>
+        <message>
+            <source>Comment</source>
+            <translation>コメント</translation>
+        </message>
+        <message>
+            <source>Parameters</source>
+            <translation>パラメータ</translation>
+        </message>
+        <message>
+            <source>Advanced JSON</source>
+            <translation>高度な JSON</translation>
+        </message>
+        <message>
+            <source>Threshold</source>
+            <translation>しきい値</translation>
+        </message>
+        <message>
+            <source>Box</source>
+            <translation>範囲</translation>
+        </message>
+        <message>
+            <source>Horizontal Variance</source>
+            <translation>水平許容差</translation>
+        </message>
+        <message>
+            <source>Vertical Variance</source>
+            <translation>垂直許容差</translation>
+        </message>
+        <message>
+            <source>Use Gray Scale</source>
+            <translation>グレースケールを使用</translation>
+        </message>
+        <message>
+            <source>Screen</source>
+            <translation>画面</translation>
+        </message>
+        <message>
+            <source>Allow Unknown</source>
+            <translation>不明画面を許可</translation>
+        </message>
+        <message>
+            <source>Times</source>
+            <translation>回数</translation>
+        </message>
+        <message>
+            <source>Interval</source>
+            <translation>間隔</translation>
+        </message>
+        <message>
+            <source>Until</source>
+            <translation>終了条件</translation>
+        </message>
+        <message>
+            <source>Max Times</source>
+            <translation>最大回数</translation>
+        </message>
+        <message>
+            <source>Timeout Seconds</source>
+            <translation>タイムアウト秒数</translation>
+        </message>
+        <message>
+            <source>Seconds</source>
+            <translation>秒数</translation>
+        </message>
+        <message>
+            <source>Detect</source>
+            <translation>検出</translation>
+        </message>
+        <message>
+            <source>Condition</source>
+            <translation>条件</translation>
+        </message>
+        <message>
+            <source>Action</source>
+            <translation>アクション</translation>
+        </message>
+        <message>
+            <source>Relative X</source>
+            <translation>相対 X</translation>
+        </message>
+        <message>
+            <source>Relative Y</source>
+            <translation>相対 Y</translation>
+        </message>
+        <message>
+            <source>After Sleep</source>
+            <translation>実行後待機</translation>
+        </message>
+        <message>
+            <source>From X</source>
+            <translation>開始 X</translation>
+        </message>
+        <message>
+            <source>From Y</source>
+            <translation>開始 Y</translation>
+        </message>
+        <message>
+            <source>To X</source>
+            <translation>終了 X</translation>
+        </message>
+        <message>
+            <source>To Y</source>
+            <translation>終了 Y</translation>
+        </message>
+        <message>
+            <source>Duration</source>
+            <translation>継続時間</translation>
+        </message>
+        <message>
+            <source>Settle Time</source>
+            <translation>安定待機</translation>
+        </message>
+        <message>
+            <source>Screens</source>
+            <translation>画面リスト</translation>
+        </message>
+        <message>
+            <source>Show Box</source>
+            <translation>枠を表示</translation>
+        </message>
+        <message>
+            <source>Template Annotations</source>
+            <translation>テンプレート注釈リスト</translation>
+        </message>
+        <message>
+            <source>Add Template</source>
+            <translation>テンプレートを追加</translation>
+        </message>
+        <message>
+            <source>Remove</source>
+            <translation>削除</translation>
+        </message>
+        <message>
+            <source>Composite Node</source>
+            <translation>コンポジットノード</translation>
+        </message>
+        <message>
+            <source>Condition Node</source>
+            <translation>条件ノード</translation>
+        </message>
+        <message>
+            <source>Action Node</source>
+            <translation>アクションノード</translation>
+        </message>
+        <message>
+            <source>Decorator Node</source>
+            <translation>デコレータノード</translation>
+        </message>
+        <message>
+            <source>Sequence</source>
+            <translation>シーケンス</translation>
+        </message>
+        <message>
+            <source>Selector</source>
+            <translation>セレクター</translation>
+        </message>
+        <message>
+            <source>Wait</source>
+            <translation>待機</translation>
+        </message>
+        <message>
+            <source>Screenshot</source>
+            <translation>スクリーンショット</translation>
+        </message>
+        <message>
+            <source>Repeat Until</source>
+            <translation>条件まで繰り返し</translation>
+        </message>
+        <message>
+            <source>Retry</source>
+            <translation>再試行</translation>
+        </message>
+        <message>
+            <source>Timeout</source>
+            <translation>タイムアウト</translation>
+        </message>
+        <message>
+            <source>Search</source>
+            <translation>検索</translation>
+        </message>
+        <message>
+            <source>Source Template</source>
+            <translation>元テンプレート</translation>
+        </message>
+        <message>
+            <source>Target Template</source>
+            <translation>対象テンプレート</translation>
+        </message>
+        <message>
+            <source>Source Relative X</source>
+            <translation>元の相対 X</translation>
+        </message>
+        <message>
+            <source>Source Relative Y</source>
+            <translation>元の相対 Y</translation>
+        </message>
+        <message>
+            <source>Target Relative X</source>
+            <translation>対象の相対 X</translation>
+        </message>
+        <message>
+            <source>Target Relative Y</source>
+            <translation>対象の相対 Y</translation>
+        </message>
+        <message>
+            <source>Stop Task</source>
+            <translation>タスクを停止</translation>
+        </message>
+        <message>
+            <source>Min Successes</source>
+            <translation>最小成功回数</translation>
         </message>
     </context>
 </TS>

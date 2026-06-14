@@ -109,7 +109,7 @@ class PostMessageInteraction(BaseInteraction):
         dy = y2 - y1
 
         # Calculate the number of steps
-        steps = int(duration / 100)  # 100 steps per second
+        steps = self.swipe_steps(duration)
 
         # Calculate the step size
         step_dx = dx / steps
@@ -215,6 +215,7 @@ class PostMessageInteraction(BaseInteraction):
             self._dynamic_target_hwnd = target_hwnd
 
             local_x, local_y = win32gui.ScreenToClient(target_hwnd, (abs_x, abs_y))
+            self.mouse_pos = (int(local_x), int(local_y))
 
             hwnd_descriptions = []
             for index, hwnd_info in enumerate(hwnds):
@@ -233,6 +234,7 @@ class PostMessageInteraction(BaseInteraction):
         except Exception as e:
             logger.error(f'update_mouse_pos conversion error targeting {base_hwnd}', e)
             self._dynamic_target_hwnd = base_hwnd
+            self.mouse_pos = (int(x), int(y))
             return win32api.MAKELONG(int(x), int(y))
 
     def mouse_up(self, key="left"):

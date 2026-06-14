@@ -1,3 +1,4 @@
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QListWidgetItem
 from qfluentwidgets import ListWidget
 
@@ -22,21 +23,37 @@ class SelectInteractionListView(ListWidget):
                 methods = og.device_manager.windows_capture_config.get('interaction', [])
                 if isinstance(methods, str):
                     methods = [methods]
+                if not device.get('unity_mcp_connected'):
+                    methods = [
+                        method for method in methods
+                        if (method.__name__ if isinstance(method, type) else str(method)) != "UnityGameViewInput"
+                    ]
                 if not methods:
                     title = self.tr("WindowsInteraction")
                     self.reduce_row_to_1()
                     self.item(0).setText(f"{title}")
+                    self.item(0).setData(Qt.UserRole, None)
                     selected = 0
                 else:
                     while self.count() > len(methods):
                         self.takeItem(self.count() - 1)
                     for i, method in enumerate(methods):
                         method_name = method.__name__ if isinstance(method, type) else str(method)
-                        if i < self.count():
-                            self.item(i).setText(self.tr(method_name))
+                        if method_name == "UnityGameViewInput":
+                            status = device.get('unity_mcp_status') or "MCP已连接"
+                            item_text = f"{method_name} - {status}"
                         else:
-                            self.addItem(QListWidgetItem(self.tr(method_name)))
+                            item_text = self.tr(method_name)
+                        if i < self.count():
+                            self.item(i).setText(item_text)
+                            self.item(i).setData(Qt.UserRole, method)
+                        else:
+                            item = QListWidgetItem(item_text)
+                            item.setData(Qt.UserRole, method)
+                            self.addItem(item)
                     current_interaction = og.device_manager.config.get("interaction")
+                    if current_interaction == "UnityGameViewInput" and not device.get('unity_mcp_connected'):
+                        current_interaction = ""
                     for i, method in enumerate(methods):
                         method_name = method.__name__ if isinstance(method, type) else str(method)
                         if current_interaction == method_name:
@@ -46,16 +63,19 @@ class SelectInteractionListView(ListWidget):
                 title = self.tr("ADBInteraction")
                 self.reduce_row_to_1()
                 self.item(0).setText(f"{title}")
+                self.item(0).setData(Qt.UserRole, None)
                 selected = 0
             elif device['device'] == "browser":
                 title = self.tr("BrowserInteraction")
                 self.reduce_row_to_1()
                 self.item(0).setText(f"{title}")
+                self.item(0).setData(Qt.UserRole, None)
                 selected = 0
             else:
                 title = self.tr("Default Interaction")
                 self.reduce_row_to_1()
                 self.item(0).setText(f"{title}")
+                self.item(0).setData(Qt.UserRole, None)
                 selected = 0
             self.blockSignals(False)
             self.setCurrentRow(selected)

@@ -177,7 +177,7 @@ class GenshinInteraction(BaseInteraction):
         dy = y2 - y1
 
         # Calculate the number of steps
-        steps = int(duration / 100)  # 100 steps per second
+        steps = self.swipe_steps(duration)
 
         # Calculate the step size
         step_dx = dx / steps

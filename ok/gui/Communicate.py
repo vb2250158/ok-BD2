@@ -11,6 +11,8 @@ class Communicate(QObject):
     task = Signal(object)
     task_list_updated = Signal()
     task_done = Signal(object)
+    behavior_tree_node_status = Signal(object, object)
+    behavior_tree_screenshot = Signal(object, str, object)
     window = Signal(bool, int, int, int, int, int, int, float)
     loading_progress = Signal(str)
     notification = Signal(str, str, bool, bool, str, object)

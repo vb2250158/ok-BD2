@@ -354,8 +354,22 @@ class TaskExecutor:
 
     def stop_current_task(self):
         if task := self.current_task:
+            self.cancel_onetime_task(task, remove_from_queue=False)
+
+    def cancel_onetime_task(self, task, remove_from_queue=True):
+        if task is None:
+            return False
+        removed = False
+        if remove_from_queue:
+            removed = self.remove_onetime_task(task)
+        if hasattr(task, "disable"):
             task.disable()
+        elif hasattr(task, "_enabled"):
+            task._enabled = False
+        if hasattr(task, "unpause"):
             task.unpause()
+        communicate.task.emit(task)
+        return removed
 
     def start(self):
         with self.lock:

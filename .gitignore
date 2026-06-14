@@ -4,6 +4,17 @@ models
 out
 fonts
 configs/
+configs_panghu_gui/
+configs_panghu_headless/
+configs_bd2_headless/
+assets/
+ok_tasks/trees/*
+!ok_tasks/trees/bd2_*.json
+docs/panghu_level10_flow.md
+main_panghu_gui.py
+run_panghu_*.py
+panghu_e2e/
+scripts/
 # Byte-compiled / optimized / DLL files
 .idea/
 __pycache__/
@@ -20,6 +31,14 @@ __pycache__/
 showcase_genshin/config/
 logs/
 **/logs/
+reports/
+screenshots/
+click_screenshots/
+ok_templates/*
+!ok_templates/bd2_*.png
+!ok_templates/coco_annotations.json
+ok_tasks/trees/behavior_tree_1.json
+configs_panghu_headless/BehaviorTreeTask_5c52a211_d33c_4432_a17e_3c93e4d22177.json
 build/
 develop-eggs/
 dist/
@@ -38,6 +57,7 @@ share/python-wheels/
 *.egg
 MANIFEST
 venv/
+.venv/
 my_build/
 
 # PyInstaller
@@ -52,3 +72,4 @@ pip-log.txt
 pip-delete-this-directory.txt
 .vscode
 .vs
+.codex-admin-runner/

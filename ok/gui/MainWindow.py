@@ -148,6 +148,10 @@ class MainWindow(FluentWindow):
                 self.addSubInterface(group_tab, group_icon, self.app.tr(group_name))
                 self.grouped_task_tabs.append(group_tab)
 
+        from ok.gui.tasks.BehaviorTreeTab import BehaviorTreeTab
+        self.behavior_tree_tab = BehaviorTreeTab()
+        self.addSubInterface(self.behavior_tree_tab, FluentIcon.CODE, self.tr('Behavior Trees'))
+
         # Add custom tabs that should appear after built-in task tabs
         for tab_obj in after_custom_tabs:
             self.addSubInterface(tab_obj, tab_obj.icon, self.app.tr(tab_obj.name), position=tab_obj.position)
@@ -174,6 +178,7 @@ class MainWindow(FluentWindow):
         # Initial load of imported tabs
         self.update_imported_tabs()
         communicate.task_list_updated.connect(self.update_imported_tabs)
+        communicate.task_list_updated.connect(self.ensure_onetime_tab)
 
         # 添加计划任务Tab
         any_support_schedule = any(task.support_schedule_task for task in visible_onetime_tasks)
@@ -270,6 +275,23 @@ class MainWindow(FluentWindow):
                     else:
                         self.addSubInterface(group_tab, group_icon, self.app.tr(script_name))
 
+        self.update_navigation_width()
+
+    def ensure_onetime_tab(self):
+        """Create the standalone Tasks tab if behavior tree files add the first one-time task after startup."""
+        if self.onetime_tab is not None:
+            return
+        visible_onetime_tasks = [
+            task for task in self.executor.onetime_tasks
+            if getattr(task, 'visible', True) and not getattr(task, 'group_name', None)
+        ]
+        if not visible_onetime_tasks:
+            return
+        from ok.gui.tasks.OneTimeTaskTab import OneTimeTaskTab
+        self.onetime_tab = OneTimeTaskTab(is_standalone=True)
+        if self.first_task_tab is None:
+            self.first_task_tab = self.onetime_tab
+        self.addSubInterface(self.onetime_tab, FluentIcon.BOOK_SHELF, self.tr('Tasks'))
         self.update_navigation_width()
 
     def restart_admin(self):

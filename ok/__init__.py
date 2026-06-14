@@ -52,6 +52,15 @@ os.environ["PYTHONIOENCODING"] = "utf-8"
 
 logger = Logger.get_logger("ok")
 
+_SENSITIVE_ENV_KEYWORDS = ("KEY", "SECRET", "TOKEN", "PASSWORD", "CREDENTIAL", "AUTH")
+
+
+def _safe_env_log_value(key, value):
+    upper_key = key.upper()
+    if any(keyword in upper_key for keyword in _SENSITIVE_ENV_KEYWORDS):
+        return f"<redacted len={len(value)}>"
+    return value
+
 
 class CommunicateHandler(logging.Handler):
     def __init__(self):
@@ -350,7 +359,7 @@ class OK:
         config_logger(self.config)
         logger.info(f"ok-script init {config.get('version')}, {sys.argv}, pid={os.getpid()} config: {config}")
         for env_key, env_value in sorted(os.environ.items()):
-            logger.info(f"env {env_key}={env_value}")
+            logger.info(f"env {env_key}={_safe_env_log_value(env_key, env_value)}")
         pyappify.logger = logger
         logger.info(
             f"pyappify  app_version:{pyappify.app_version}, app_profile:{pyappify.app_profile}, pyappify_version:{pyappify.pyappify_version} pyappify_upgradeable:{pyappify.pyappify_upgradeable}, pyappify_executable:{pyappify.pyappify_executable}")

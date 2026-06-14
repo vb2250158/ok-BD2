@@ -126,9 +126,7 @@ class PynputInteraction(BaseInteraction):
         dx = x2 - x1
         dy = y2 - y1
 
-        steps = int(duration / 100)
-        if steps <= 0:
-            steps = 1
+        steps = self.swipe_steps(duration)
 
         step_dx = dx / steps
         step_dy = dy / steps
