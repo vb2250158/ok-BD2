@@ -48,7 +48,7 @@ compile_i18n.cmd
 * PySide GUI、任务列表、配置项、日志和测试框架
 * 国际化、打包、在线更新和 GitHub Action 构建流程
 
-本分支的重点不是重写主分支，而是在这些基础上增加“可视化流程编排”：把原来散在 Python 代码、模板名和人工说明里的自动化步骤，整理成可以在 GUI 中查看、编辑、运行和调试的流程图/行为树。
+本分支的重点不是重写主分支，而是在这些基础上增加“可视化流程编排”：把原来散在 Python 代码、模板名和人工说明里的自动化步骤，整理成可以在 GUI 中查看、编辑、运行和调试的流程图与行为树。
 
 ## 本分支新增：可视化流程
 
@@ -73,17 +73,23 @@ compile_i18n.cmd
 4. 保存后刷新任务列表；`visibleInTaskList` 未关闭的流程会像普通一次性任务一样运行。
 5. 运行时观察节点高亮、任务日志和截图预览，再回到图上调整分支或参数。
 
-## 行为树任务
+## 流程图和行为树
 
-行为树是可视化流程的一种执行模型。它适合把“识别当前界面 -> 选择动作 -> 点击/拖拽/等待 -> 继续判断”的流程写成 JSON，并在 GUI 中以节点图方式查看和编辑。
+可视化流程包含两种互补的执行模型：
 
-行为树文件默认放在：
+* 流程图适合表达主线步骤、分支跳转、子流程复用和运行前守卫。它更接近“自动化流程图”，适合把长流程拆成多个可维护的小图。
+* 行为树适合表达 selector、sequence、retry、timeout、repeat_until 等决策结构。它更接近“当前界面可做什么就做什么”的响应式判断。
+
+两者都以 JSON 保存，都可以在 `可视化流程` 页面中查看、编辑、刷新和运行，也可以互相引用：流程图节点可以运行行为树，行为树节点也可以运行流程图。
+
+默认目录：
 
 ```text
+ok_tasks/flows/*.json
 ok_tasks/trees/*.json
 ```
 
-程序启动后，每个合法 JSON 会被加载为一个普通的一次性任务，同时可以在 `Behavior Trees` 页面中新建、复制、保存、刷新和运行。内置节点包括：
+程序启动后，每个合法 JSON 会被加载为一个普通的一次性任务；也可以通过 `visibleInTaskList` 隐藏只作为子流程/子树复用的文件。内置行为树节点包括：
 
 * `selector` / `sequence`
 * `repeat_until` / `retry` / `timeout`
@@ -121,7 +127,7 @@ ok_tasks/trees/*.json
   - [2. 多语言国际化 (i18n)](docs/after_quick_start/README.md#2-多语言国际化-i18n)
   - [3. 自动化测试](docs/after_quick_start/README.md#3-自动化测试)
   - [4. 使用 GitHub Action 自动化打包与发布](docs/after_quick_start/README.md#4-使用-github-action-自动化打包与发布)
-* [行为树任务](docs/behavior_tree_tasks.md)
+* [流程图和行为树](docs/behavior_tree_tasks.md)
   - [JSON结构](docs/behavior_tree_tasks.md#json-结构)
   - [内置注册项](docs/behavior_tree_tasks.md#内置注册项)
   - [可视化编辑](docs/behavior_tree_tasks.md#可视化编辑)
