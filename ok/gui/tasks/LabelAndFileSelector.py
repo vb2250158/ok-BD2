@@ -20,10 +20,13 @@ class LabelAndFileSelector(ConfigLabelAndWidget):
         self.value_label = self._create_value_label()
         self.browse_button = PushButton(FluentIcon.FOLDER, self.tr("Browse"))
         self.browse_button.clicked.connect(self.open_selector)
+        self.clear_button = PushButton(FluentIcon.DELETE, self.tr("Clear"))
+        self.clear_button.clicked.connect(self.clear_value)
 
         layout = QHBoxLayout()
         layout.addWidget(self.value_label)
         layout.addWidget(self.browse_button)
+        layout.addWidget(self.clear_button)
         self.add_layout(layout, stretch=0)
 
         self.update_value()
@@ -60,6 +63,10 @@ class LabelAndFileSelector(ConfigLabelAndWidget):
         if folder_path:
             self.update_config(folder_path)
             self.update_value()
+
+    def clear_value(self):
+        self.update_config("")
+        self.update_value()
 
     def _dialog_title(self):
         default_title = "Select Folder" if self.selector_type == "folder" else "Select File"

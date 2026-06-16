@@ -3,52 +3,42 @@ import json
 import os
 import uuid
 
-from PySide6.QtCore import QPoint, QTimer, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPointF, QTimer, QRectF, Qt
+from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
-    QCompleter,
-    QDoubleSpinBox,
-    QFormLayout,
     QGraphicsPathItem,
+    QGraphicsPolygonItem,
     QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsTextItem,
     QGraphicsView,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QMenu,
-    QPlainTextEdit,
-    QScrollArea,
     QSizePolicy,
     QSplitter,
-    QSpinBox,
-    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
-    QVBoxLayout,
-    QWidgetAction,
-    QWidget,
 )
-from qfluentwidgets import BodyLabel, FluentIcon, MessageBox, PrimaryPushButton, PushButton
+from qfluentwidgets import BodyLabel, MessageBox
 
 from ok import og
 from ok.gui.Communicate import communicate
-from ok.gui.common.OKIcon import OKIcon
-from ok.gui.widget.Tab import Tab
+from ok.gui.visual_flow.node_editor_model import VisualNodeParamEditorModel
+from ok.gui.visual_flow.node_editor_widgets import NodeTypeDropdown, TemplateListEditor
+from ok.gui.visual_flow.status_store import VisualFlowStatusStore, event_node_uid
+from ok.gui.visual_flow.template_preview import add_template_preview_items
+from ok.gui.visual_flow.visual_flow_editor_tab import VisualFlowEditorTab
+from ok.gui.visual_flow.visual_flow_property_panel import localize_choice_items
+from ok.gui.visual_flow.visual_flow_property_panel import VisualFlowPropertyPanel
 from ok.task.behavior_tree import (
-    BehaviorTreeParamSpec,
+    VISIBLE_IN_TASK_LIST_KEY,
     behavior_tree_node_type_spec,
-    behavior_tree_node_type_specs,
     behavior_tree_node_param_specs,
     create_default_behavior_tree,
     ensure_tree_uid,
     validate_behavior_tree,
 )
+from ok.task.visual_flow_types import FLOW_TYPE_BEHAVIOR_TREE, FLOW_TYPE_FLOW_CHART, VISUAL_FLOW_TYPE_KEY
 from ok.util.logger import Logger
 
 logger = Logger.get_logger(__name__)
@@ -58,28 +48,7 @@ NODE_WIDTH = 190
 NODE_HEIGHT = 68
 NODE_X_GAP = 42
 NODE_Y_GAP = 110
-
-
-def make_combo_searchable(combo: QComboBox):
-    combo.setEditable(True)
-    combo.setInsertPolicy(QComboBox.NoInsert)
-    combo.completer().setCompletionMode(QCompleter.PopupCompletion)
-    combo.completer().setFilterMode(Qt.MatchContains)
-    combo.completer().setCaseSensitivity(Qt.CaseInsensitive)
-
-
-def combo_current_data(combo: QComboBox, default=""):
-    text = combo.currentText()
-    for index in range(combo.count()):
-        if combo.itemData(index) == text:
-            return combo.itemData(index)
-        if combo.itemText(index) == text:
-            data = combo.itemData(index)
-            return data if data not in (None, "") else text
-    data = combo.currentData()
-    if data not in (None, ""):
-        return data
-    return default or text
+NODE_PREVIEW_SIZE = 38
 
 
 class BehaviorTreeNodeItem(QGraphicsRectItem):
@@ -96,14 +65,33 @@ class BehaviorTreeNodeItem(QGraphicsRectItem):
         self.type_strip = QGraphicsRectItem(0, 0, 7, NODE_HEIGHT, self)
         self.type_strip.setPen(QPen(Qt.NoPen))
         self.type_strip.setBrush(QBrush(self.type_color(node.get("type", ""))))
+        has_preview = add_template_preview_items(
+            self,
+            node,
+            NODE_WIDTH - 30 - 12,
+            27,
+            30,
+            max_count=3,
+        )
+        if self.is_decision_node(node):
+            marker = QGraphicsPolygonItem(QPolygonF([
+                QPointF(18, 12),
+                QPointF(25, 19),
+                QPointF(18, 26),
+                QPointF(11, 19),
+            ]), self)
+            marker.setPen(QPen(QColor("#f2c94c"), 1.4))
+            marker.setBrush(QBrush(QColor("#3a3420")))
+            marker.setZValue(2)
+        text_width = NODE_WIDTH - 74 if has_preview else NODE_WIDTH - 18
 
         title = node.get("name") or self.uid or ""
         if len(title) > 24:
             title = title[:21] + "..."
         self.title_item = QGraphicsTextItem(title, self)
         self.title_item.setDefaultTextColor(QColor("#f2f4f8"))
-        self.title_item.setTextWidth(NODE_WIDTH - 18)
-        self.title_item.setPos(9, 7)
+        self.title_item.setTextWidth(text_width)
+        self.title_item.setPos(30 if self.is_decision_node(node) else 9, 7)
 
         node_type = node.get("type", "")
         params = node.get("params") or {}
@@ -112,9 +100,13 @@ class BehaviorTreeNodeItem(QGraphicsRectItem):
             detail = f"{node_type}: {params.get('action')}"
         elif params.get("condition"):
             detail = f"{node_type}: {params.get('condition')}"
+        elif node_type == "subtree" and params.get("tree_path"):
+            detail = f"{node_type}: {self.tab.behavior_tree_label(params.get('tree_path'))}"
+        elif node_type == "run_flow_chart" and params.get("flow_path"):
+            detail = f"{node_type}: {self.tab.flow_chart_label(params.get('flow_path'))}"
         self.detail_item = QGraphicsTextItem(detail, self)
         self.detail_item.setDefaultTextColor(QColor("#aeb7c2"))
-        self.detail_item.setTextWidth(NODE_WIDTH - 18)
+        self.detail_item.setTextWidth(text_width)
         self.detail_item.setPos(9, 34)
 
         self.status_item = QGraphicsTextItem("", self)
@@ -128,6 +120,10 @@ class BehaviorTreeNodeItem(QGraphicsRectItem):
         color = QColor("#4aa3ff") if selected else self.status_color(self.status)
         width = 3 if selected else 1.5
         self.setPen(QPen(color, width))
+
+    @staticmethod
+    def is_decision_node(node):
+        return node.get("type") in {"condition", "selector"}
 
     def set_status(self, status):
         self.status = status or ""
@@ -168,6 +164,8 @@ class BehaviorTreeNodeItem(QGraphicsRectItem):
             "timeout": QColor("#eb5757"),
             "wait": QColor("#8a8a8a"),
             "screenshot": QColor("#2f80ed"),
+            "subtree": QColor("#00b894"),
+            "run_flow_chart": QColor("#bb6bd9"),
         }.get(node_type, QColor("#5f6b7a"))
 
 
@@ -178,19 +176,29 @@ class BehaviorTreeGraphView(QGraphicsView):
         self.scene = QGraphicsScene(self)
         self.setScene(self.scene)
         self.setRenderHint(QPainter.Antialiasing)
-        self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.setDragMode(QGraphicsView.NoDrag)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.setInteractive(True)
         self.setMinimumWidth(560)
         self.zoom = 1.0
         self.node_items = {}
         self.edge_items = []
+        self.edge_line_items = {}
+        self.edge_base_pens = {}
+        self.selected_edge_keys = set()
+        self.edge_animation_phase = 0.0
+        self.edge_animation_timer = QTimer(self)
+        self.edge_animation_timer.setInterval(60)
+        self.edge_animation_timer.timeout.connect(self.tick_edge_animation)
         self.layout_widths = {}
         self.pan_start_pos = None
         self.pan_start_h = 0
         self.pan_start_v = 0
-        self.pan_pressed_uid = None
-        self.pan_moved = False
+        self.pan_button = None
+        self.click_start_pos = None
+        self.click_pressed_uid = None
+        self.click_moved = False
+        self.viewport().setCursor(Qt.ArrowCursor)
 
     def drawBackground(self, painter, rect):
         super().drawBackground(painter, rect)
@@ -209,64 +217,115 @@ class BehaviorTreeGraphView(QGraphicsView):
             painter.drawLine(rect.left(), y, rect.right(), y)
             y += grid
 
-    def rebuild(self, root):
+    def rebuild(self, root, reset_view=False):
         self.scene.clear()
         self.node_items = {}
         self.edge_items = []
+        self.edge_line_items = {}
+        self.edge_base_pens = {}
+        self.selected_edge_keys = set()
+        self.edge_animation_phase = 0.0
+        self.edge_animation_timer.stop()
         self.layout_widths = {}
         if not root:
-            self.setSceneRect(0, 0, 1, 1)
+            self.scene.setSceneRect(QRectF(0, 0, 900, 420))
             return
         self._measure(root)
         total_width = max(self.layout_widths.get(root.get("uid"), NODE_WIDTH), NODE_WIDTH)
         self._place(root, 20, 20, total_width)
-        self.setSceneRect(self.scene.itemsBoundingRect().adjusted(-30, -30, 30, 30))
-        self.fit_to_content()
+        self.update_scene_rect()
+        if reset_view:
+            self.reset_view(root.get("uid"))
+
+    def update_scene_rect(self):
+        content_rect = self.scene.itemsBoundingRect()
+        if content_rect.isNull():
+            self.scene.setSceneRect(QRectF(0, 0, 900, 420))
+            return
+        margin = 180
+        padded = content_rect.adjusted(-margin, -margin, margin, margin)
+        minimum = QRectF(
+            0,
+            0,
+            max(900, content_rect.right() + margin),
+            max(420, content_rect.bottom() + margin),
+        )
+        self.scene.setSceneRect(padded.united(minimum))
 
     def wheelEvent(self, event):
+        if not event.modifiers() & Qt.ControlModifier:
+            super().wheelEvent(event)
+            return
         factor = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
         new_zoom = self.zoom * factor
         if 0.35 <= new_zoom <= 2.5:
             self.zoom = new_zoom
             self.scale(factor, factor)
+        event.accept()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.pan_start_pos = event.position().toPoint()
-            self.pan_start_h = self.horizontalScrollBar().value()
-            self.pan_start_v = self.verticalScrollBar().value()
-            self.pan_pressed_uid = self.node_uid_at(event.position().toPoint())
-            self.pan_moved = False
-            self.setCursor(Qt.ClosedHandCursor)
+        if event.button() in {Qt.MiddleButton, Qt.RightButton}:
+            self.start_pan(event)
             event.accept()
             return
+        if event.button() == Qt.LeftButton:
+            if self.node_uid_at(event.position().toPoint()) is None:
+                self.start_pan(event)
+                event.accept()
+                return
+            self.click_start_pos = event.position().toPoint()
+            self.click_pressed_uid = self.node_uid_at(event.position().toPoint())
+            self.click_moved = False
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
-        if self.pan_start_pos is not None and event.buttons() & Qt.LeftButton:
+        if self.pan_start_pos is not None and self.pan_button is not None and event.buttons() & self.pan_button:
             pos = event.position().toPoint()
             delta = pos - self.pan_start_pos
-            if abs(delta.x()) > 3 or abs(delta.y()) > 3:
-                self.pan_moved = True
             self.horizontalScrollBar().setValue(self.pan_start_h - delta.x())
             self.verticalScrollBar().setValue(self.pan_start_v - delta.y())
             event.accept()
             return
+        if self.click_start_pos is not None and event.buttons() & Qt.LeftButton:
+            pos = event.position().toPoint()
+            delta = pos - self.click_start_pos
+            if abs(delta.x()) > 3 or abs(delta.y()) > 3:
+                self.click_moved = True
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton and self.pan_start_pos is not None:
-            uid = self.pan_pressed_uid
-            moved = self.pan_moved
+        if self.pan_button is not None and event.button() == self.pan_button and self.pan_start_pos is not None:
             self.pan_start_pos = None
-            self.pan_pressed_uid = None
-            self.pan_moved = False
-            self.unsetCursor()
-            if uid and not moved:
-                self.tab.select_node(uid)
+            self.pan_button = None
+            self.viewport().setCursor(Qt.ArrowCursor)
             event.accept()
             return
+        if event.button() == Qt.LeftButton and self.click_start_pos is not None:
+            uid = self.click_pressed_uid
+            moved = self.click_moved
+            self.click_start_pos = None
+            self.click_pressed_uid = None
+            self.click_moved = False
+            if uid and not moved and self.node_uid_at(event.position().toPoint()) == uid:
+                self.tab.select_node(uid)
+                event.accept()
+                return
         super().mouseReleaseEvent(event)
+
+    def start_pan(self, event):
+        self.pan_start_pos = event.position().toPoint()
+        self.pan_start_h = self.horizontalScrollBar().value()
+        self.pan_start_v = self.verticalScrollBar().value()
+        self.pan_button = event.button()
+        self.viewport().setCursor(Qt.ClosedHandCursor)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            uid = self.node_uid_at(event.position().toPoint())
+            if uid and self.tab.open_child_visual_flow(uid):
+                event.accept()
+                return
+        super().mouseDoubleClickEvent(event)
 
     def node_uid_at(self, viewport_pos):
         item = self.itemAt(viewport_pos)
@@ -283,6 +342,17 @@ class BehaviorTreeGraphView(QGraphicsView):
         self.resetTransform()
         self.zoom = 1.0
         self.fitInView(QRectF(rect).adjusted(-40, -40, 40, 40), Qt.KeepAspectRatio)
+
+    def reset_view(self, center_uid=None):
+        self.resetTransform()
+        self.zoom = 1.0
+        item = self.node_items.get(center_uid)
+        if item is not None:
+            self.centerOn(item)
+            return
+        rect = self.scene.itemsBoundingRect()
+        if not rect.isNull():
+            self.centerOn(rect.center())
 
     def _measure(self, node):
         children = node.get("children") or []
@@ -303,11 +373,11 @@ class BehaviorTreeGraphView(QGraphicsView):
         for child in node.get("children") or []:
             child_width = self.layout_widths.get(child.get("uid"), NODE_WIDTH)
             child_item = self._place(child, child_x, y + NODE_Y_GAP, child_width)
-            self._add_edge(item, child_item)
+            self._add_edge(item, child_item, node.get("uid"), child.get("uid"))
             child_x += child_width + NODE_X_GAP
         return item
 
-    def _add_edge(self, parent_item, child_item):
+    def _add_edge(self, parent_item, child_item, parent_uid=None, child_uid=None):
         from PySide6.QtGui import QPainterPath
         start = parent_item.scenePos() + parent_item.rect().center()
         start.setY(start.y() + NODE_HEIGHT / 2)
@@ -321,12 +391,61 @@ class BehaviorTreeGraphView(QGraphicsView):
         edge.setZValue(-1)
         self.scene.addItem(edge)
         self.edge_items.append(edge)
+        if parent_uid and child_uid:
+            key = (str(parent_uid), str(child_uid))
+            self.edge_line_items[key] = edge
+            self.edge_base_pens[edge] = QPen(edge.pen())
 
     def select_uid(self, uid):
+        selected_uid = str(uid or "")
         for node_uid, item in self.node_items.items():
-            item.set_selected(node_uid == uid)
-        if uid in self.node_items:
-            self.centerOn(self.node_items[uid])
+            item.set_selected(node_uid == selected_uid)
+        self.selected_edge_keys = self.edge_keys_for_selected_uid(selected_uid)
+        self.apply_selected_edge_styles()
+        if selected_uid in self.node_items:
+            self.centerOn(self.node_items[selected_uid])
+
+    def edge_keys_for_selected_uid(self, selected_uid):
+        if not selected_uid:
+            return set()
+        return {
+            key for key in self.edge_line_items
+            if key[0] == selected_uid or key[1] == selected_uid
+        }
+
+    def apply_selected_edge_styles(self):
+        for edge, base_pen in list(self.edge_base_pens.items()):
+            if edge.scene() is not self.scene:
+                continue
+            edge.setPen(QPen(base_pen))
+            edge.setZValue(-1)
+        for key in self.selected_edge_keys:
+            edge = self.edge_line_items.get(key)
+            if edge is None or edge.scene() is not self.scene:
+                continue
+            base_pen = self.edge_base_pens.get(edge) or edge.pen()
+            pen = QPen(QColor("#4aa3ff"), max(4, int(base_pen.widthF()) + 2), Qt.CustomDashLine)
+            pen.setDashPattern([10, 5])
+            pen.setDashOffset(self.edge_animation_phase)
+            edge.setPen(pen)
+            edge.setZValue(2)
+        if self.selected_edge_keys:
+            self.edge_animation_timer.start()
+        else:
+            self.edge_animation_timer.stop()
+
+    def tick_edge_animation(self):
+        if not self.selected_edge_keys:
+            self.edge_animation_timer.stop()
+            return
+        self.edge_animation_phase -= 3.4
+        for key in list(self.selected_edge_keys):
+            edge = self.edge_line_items.get(key)
+            if edge is None or edge.scene() is not self.scene:
+                continue
+            pen = QPen(edge.pen())
+            pen.setDashOffset(self.edge_animation_phase)
+            edge.setPen(pen)
 
     def set_node_status(self, uid, status):
         item = self.node_items.get(uid)
@@ -338,180 +457,19 @@ class BehaviorTreeGraphView(QGraphicsView):
             item.set_status("")
 
 
-class TemplateListEditor(QWidget):
-    def __init__(self, choices, values, changed_callback, add_text, remove_text):
-        super().__init__()
-        self.choices = list(choices or [])
-        self.changed_callback = changed_callback
-        self.remove_text = remove_text
-        self.rows = []
-        self.layout = QVBoxLayout(self)
-        self.layout.setContentsMargins(0, 0, 0, 0)
-        self.layout.setSpacing(6)
-        self.rows_layout = QVBoxLayout()
-        self.rows_layout.setContentsMargins(0, 0, 0, 0)
-        self.rows_layout.setSpacing(4)
-        self.layout.addLayout(self.rows_layout)
-        self.add_button = PushButton(FluentIcon.ADD, add_text)
-        self.add_button.clicked.connect(lambda: self.add_row(""))
-        self.layout.addWidget(self.add_button)
-        values = values if isinstance(values, list) else []
-        for value in values:
-            self.add_row(value, emit=False)
-        if not self.rows:
-            self.add_row("", emit=False)
-
-    def add_row(self, value="", emit=True):
-        row = QWidget()
-        row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        row_layout.setSpacing(6)
-        combo = QComboBox()
-        make_combo_searchable(combo)
-        combo.addItems(self.choices)
-        if value and combo.findText(str(value)) < 0:
-            combo.addItem(str(value))
-        index = combo.findText(str(value)) if value else -1
-        if index >= 0:
-            combo.setCurrentIndex(index)
-        remove_button = PushButton(FluentIcon.REMOVE, self.remove_text)
-        remove_button.clicked.connect(lambda: self.remove_row(row))
-        combo.currentTextChanged.connect(self.changed_callback)
-        row_layout.addWidget(combo, 1)
-        row_layout.addWidget(remove_button)
-        self.rows_layout.addWidget(row)
-        self.rows.append((row, combo))
-        if emit:
-            self.changed_callback()
-
-    def remove_row(self, row):
-        if len(self.rows) <= 1:
-            self.rows[0][1].setCurrentText("")
-            self.changed_callback()
-            return
-        self.rows = [(row_widget, combo) for row_widget, combo in self.rows if row_widget is not row]
-        self.rows_layout.removeWidget(row)
-        row.deleteLater()
-        self.changed_callback()
-
-    def values(self):
-        return [combo.currentText() for _, combo in self.rows if combo.currentText()]
-
-
-class NodeTypeDropdown(QWidget):
-    currentNodeTypeChanged = Signal(str)
-
-    def __init__(self, translate, parent=None):
-        super().__init__(parent)
-        self.translate = translate
-        self.specs = behavior_tree_node_type_specs()
-        self.current_type = self.specs[0].node_type if self.specs else ""
-        self.button = QToolButton()
-        self.button.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self.button.setPopupMode(QToolButton.MenuButtonPopup)
-        self.button.setArrowType(Qt.DownArrow)
-        self.button.setMinimumHeight(32)
-        self.button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.button.clicked.connect(self.show_menu)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.button, 1)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.set_current_node_type(self.current_type, emit=False)
-
-    def current_node_type(self):
-        return self.current_type
-
-    def set_current_node_type(self, node_type, emit=False):
-        if not node_type:
-            return
-        old_type = self.current_type
-        self.current_type = node_type
-        spec = self.spec_by_type(node_type)
-        if spec:
-            self.button.setText(f"{self.translate(spec.category)} / {self.translate(spec.label)}")
-        else:
-            self.button.setText(node_type)
-        if emit and old_type != node_type:
-            self.currentNodeTypeChanged.emit(node_type)
-
-    def is_searchable(self):
-        return True
-
-    def spec_by_type(self, node_type):
-        return next((spec for spec in self.specs if spec.node_type == node_type), None)
-
-    def show_menu(self):
-        menu = QMenu(self)
-        search = QLineEdit(menu)
-        search.setPlaceholderText(self.translate("Search"))
-        search_action = QWidgetAction(menu)
-        search_action.setDefaultWidget(search)
-        menu.addAction(search_action)
-        menu.addSeparator()
-
-        category_records = []
-        categories = {}
-        for spec in self.specs:
-            categories.setdefault(spec.category, []).append(spec)
-        for category, specs in categories.items():
-            sub_menu = menu.addMenu(self.translate(category))
-            child_actions = []
-            for spec in specs:
-                action = sub_menu.addAction(self.translate(spec.label))
-                action.setData(spec.node_type)
-                action.triggered.connect(lambda checked=False, value=spec.node_type: self.set_current_node_type(value, emit=True))
-                child_actions.append(action)
-            category_records.append((sub_menu.menuAction(), child_actions))
-
-        def apply_filter(text):
-            lowered = text.strip().lower()
-            for category_action, child_actions in category_records:
-                any_visible = False
-                for action in child_actions:
-                    haystack = f"{action.text()} {action.data()}".lower()
-                    visible = not lowered or lowered in haystack
-                    action.setVisible(visible)
-                    any_visible = any_visible or visible
-                category_action.setVisible(any_visible)
-
-        search.textChanged.connect(apply_filter)
-        QTimer.singleShot(0, search.setFocus)
-        menu.exec(self.button.mapToGlobal(QPoint(0, self.button.height())))
-
-
-class BehaviorTreeTab(Tab):
+class BehaviorTreeTab(VisualFlowEditorTab):
     def __init__(self):
         super().__init__()
         self.tree_data = None
         self.current_path = None
         self.node_by_uid = {}
         self.item_by_uid = {}
+        self.status_store = VisualFlowStatusStore(self.status_path_key)
+        self.node_statuses_by_tree_uid = self.status_store.by_uid
+        self.node_statuses_by_tree_path = self.status_store.by_path
         self.updating_selection = False
         self.updating_node_form = False
         self.param_widgets = {}
-
-        self.toolbar = QHBoxLayout()
-        self.new_button = PushButton(FluentIcon.ADD, self.tr("New"))
-        self.copy_button = PushButton(FluentIcon.COPY, self.tr("Copy"))
-        self.delete_button = PushButton(FluentIcon.DELETE, self.tr("Delete"))
-        self.save_button = PrimaryPushButton(FluentIcon.SAVE, self.tr("Save"))
-        self.refresh_button = PushButton(FluentIcon.SYNC, self.tr("Refresh Tasks"))
-        self.run_button = PushButton(FluentIcon.PLAY, self.tr("Run Selected Task"))
-        self.stop_button = PushButton(OKIcon.STOP, self.tr("Stop Task"))
-        self.stop_button.setEnabled(False)
-        for button in [
-            self.new_button,
-            self.copy_button,
-            self.delete_button,
-            self.save_button,
-            self.refresh_button,
-            self.run_button,
-            self.stop_button,
-        ]:
-            self.toolbar.addWidget(button)
-        self.toolbar.addStretch(1)
-        self.addLayout(self.toolbar)
 
         self.error_label = BodyLabel("")
         self.error_label.setWordWrap(True)
@@ -525,82 +483,48 @@ class BehaviorTreeTab(Tab):
         self.tree_widget.setHeaderLabels([self.tr("Node"), self.tr("Type"), self.tr("Status")])
         self.tree_widget.hide()
         self.graph_view = BehaviorTreeGraphView(self)
-        self.property_scroll = QScrollArea()
-        self.property_scroll.setWidgetResizable(True)
-        self.property_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.property_scroll = VisualFlowPropertyPanel(
+            show_new_node_controls=True,
+            show_template_insert=True,
+            show_template_preview=False,
+            show_last_screenshot=True,
+        )
         self.property_scroll.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
-        self.property_panel = QWidget()
-        self.property_layout = QVBoxLayout(self.property_panel)
-        self.property_layout.setContentsMargins(8, 0, 0, 0)
-        self.property_layout.setSpacing(8)
-
-        self.name_edit = QLineEdit()
-        self.description_edit = QLineEdit()
-        self.selected_node_name_edit = QLineEdit()
-        self.selected_node_type_combo = NodeTypeDropdown(self.tr)
-        self.selected_node_enabled_check = QCheckBox()
-        self.selected_node_comment_edit = QPlainTextEdit()
-        self.selected_node_comment_edit.setMaximumHeight(62)
-        self.node_json_edit = QPlainTextEdit()
-        self.node_json_edit.setMinimumHeight(180)
+        self.property_panel = self.property_scroll.panel
+        self.name_edit = self.property_scroll.task_name_edit
+        self.description_edit = self.property_scroll.task_description_edit
+        self.visible_in_task_list_check = self.property_scroll.visible_in_task_list_check
+        self.selected_node_name_edit = self.property_scroll.node_name_edit
+        self.selected_node_type_combo = self.property_scroll.node_type_combo
+        self.selected_node_enabled_check = self.property_scroll.node_enabled_check
+        self.selected_node_comment_edit = self.property_scroll.node_comment_edit
+        self.node_json_edit = self.property_scroll.advanced_json_edit
         self.node_json_edit.setPlaceholderText(self.tr("Select a node to edit its JSON."))
-        self.node_form = QWidget()
-        self.node_form_layout = QFormLayout(self.node_form)
-        self.node_form_layout.setContentsMargins(0, 0, 0, 0)
-        self.node_form_layout.setSpacing(8)
-        self.param_form = QWidget()
-        self.param_form_layout = QFormLayout(self.param_form)
-        self.param_form_layout.setContentsMargins(0, 0, 0, 0)
-        self.param_form_layout.setSpacing(8)
-        self.last_screenshot_label = BodyLabel("")
-        self.screenshot_preview = QLabel()
-        self.screenshot_preview.setMinimumHeight(120)
-        self.screenshot_preview.setAlignment(Qt.AlignCenter)
-        self.node_type_combo = NodeTypeDropdown(self.tr)
-        self.node_buttons = QHBoxLayout()
-        self.add_child_button = PushButton(FluentIcon.ADD, self.tr("Add Child"))
-        self.copy_node_button = PushButton(FluentIcon.COPY, self.tr("Copy Node"))
-        self.remove_node_button = PushButton(FluentIcon.REMOVE, self.tr("Remove Node"))
-        self.move_up_button = PushButton(FluentIcon.UP, self.tr("Move Up"))
-        self.move_down_button = PushButton(FluentIcon.DOWN, self.tr("Move Down"))
-        for button in [
-            self.add_child_button,
-            self.copy_node_button,
-            self.remove_node_button,
-            self.move_up_button,
-            self.move_down_button,
-        ]:
-            self.node_buttons.addWidget(button)
-        self.node_buttons.addStretch(1)
-        self.template_combo = QComboBox()
-        make_combo_searchable(self.template_combo)
-        self.insert_template_button = PushButton(FluentIcon.ADD_TO, self.tr("Insert Template"))
-
-        self.property_layout.addWidget(QLabel(self.tr("Task Name")))
-        self.property_layout.addWidget(self.name_edit)
-        self.property_layout.addWidget(QLabel(self.tr("Task Description")))
-        self.property_layout.addWidget(self.description_edit)
-        self.property_layout.addWidget(QLabel(self.tr("New Node Type")))
-        self.property_layout.addWidget(self.node_type_combo)
-        self.property_layout.addLayout(self.node_buttons)
-        self.property_layout.addWidget(QLabel(self.tr("Template")))
-        self.property_layout.addWidget(self.template_combo)
-        self.property_layout.addWidget(self.insert_template_button)
-        self.property_layout.addWidget(QLabel(self.tr("Selected Node")))
-        self.node_form_layout.addRow(self.tr("Node Name"), self.selected_node_name_edit)
-        self.node_form_layout.addRow(self.tr("Node Type"), self.selected_node_type_combo)
-        self.node_form_layout.addRow(self.tr("Enabled"), self.selected_node_enabled_check)
-        self.node_form_layout.addRow(self.tr("Comment"), self.selected_node_comment_edit)
-        self.property_layout.addWidget(self.node_form)
-        self.property_layout.addWidget(QLabel(self.tr("Parameters")))
-        self.property_layout.addWidget(self.param_form)
-        self.property_layout.addWidget(QLabel(self.tr("Advanced JSON")))
-        self.property_layout.addWidget(self.node_json_edit)
-        self.property_layout.addWidget(QLabel(self.tr("Last Screenshot")))
-        self.property_layout.addWidget(self.last_screenshot_label)
-        self.property_layout.addWidget(self.screenshot_preview)
-        self.property_layout.addStretch(1)
-        self.property_scroll.setWidget(self.property_panel)
+        self.node_form = self.property_scroll.node_form
+        self.node_form_layout = self.property_scroll.node_form_layout
+        self.param_form = self.property_scroll.param_form
+        self.param_form_layout = self.property_scroll.param_form_layout
+        self.last_screenshot_label = self.property_scroll.last_screenshot_label
+        self.screenshot_preview = self.property_scroll.screenshot_preview
+        self.node_type_combo = self.property_scroll.new_node_type_combo
+        self.node_buttons = self.property_scroll.node_buttons
+        self.add_child_button = self.property_scroll.add_child_button
+        self.copy_node_button = self.property_scroll.copy_node_button
+        self.remove_node_button = self.property_scroll.remove_node_button
+        self.move_up_button = self.property_scroll.move_up_button
+        self.move_down_button = self.property_scroll.move_down_button
+        self.node_param_editor = VisualNodeParamEditorModel(
+            self,
+            self.param_choices,
+            self.property_scroll.add_param_row,
+            self.property_scroll.clear_param_rows,
+            self.update_selected_node_from_form,
+            self.on_param_choice_changed,
+            "behavior_tree_param_name",
+            set_params_visible=self.property_scroll.set_params_visible,
+        )
+        self.template_combo = self.property_scroll.template_combo
+        self.insert_template_button = self.property_scroll.insert_template_button
 
         self.splitter.addWidget(self.file_list)
         self.splitter.addWidget(self.graph_view)
@@ -608,13 +532,6 @@ class BehaviorTreeTab(Tab):
         self.splitter.setSizes([220, 680, 520])
         self.add_widget(self.splitter, 1)
 
-        self.new_button.clicked.connect(self.create_tree)
-        self.copy_button.clicked.connect(self.copy_tree)
-        self.delete_button.clicked.connect(self.delete_tree)
-        self.save_button.clicked.connect(self.save_tree)
-        self.refresh_button.clicked.connect(self.refresh_tasks)
-        self.run_button.clicked.connect(self.run_selected_tree)
-        self.stop_button.clicked.connect(self.stop_running_tree)
         self.add_child_button.clicked.connect(self.add_child_node)
         self.copy_node_button.clicked.connect(self.copy_selected_node)
         self.remove_node_button.clicked.connect(self.remove_selected_node)
@@ -625,6 +542,7 @@ class BehaviorTreeTab(Tab):
         self.tree_widget.currentItemChanged.connect(self.load_selected_node)
         self.name_edit.textChanged.connect(self.update_tree_header)
         self.description_edit.textChanged.connect(self.update_tree_header)
+        self.visible_in_task_list_check.toggled.connect(self.update_tree_header)
         self.selected_node_name_edit.textChanged.connect(self.update_selected_node_from_form)
         self.selected_node_type_combo.currentNodeTypeChanged.connect(self.on_selected_node_type_changed)
         self.selected_node_enabled_check.toggled.connect(self.update_selected_node_from_form)
@@ -632,15 +550,24 @@ class BehaviorTreeTab(Tab):
 
         communicate.behavior_tree_node_status.connect(self.on_node_status)
         communicate.behavior_tree_screenshot.connect(self.on_screenshot)
-        communicate.task.connect(self.on_task_changed)
-        communicate.task_done.connect(self.on_task_changed)
         communicate.task_list_updated.connect(self.reload_file_list)
 
         self.reload_file_list()
         self.reload_templates()
 
     def tree_folder(self):
-        return og.task_manager.behavior_tree_loader.tree_folder
+        loader = self.behavior_tree_loader()
+        if loader:
+            return loader.tree_folder
+        return os.path.join(os.getcwd(), "ok_tasks", "trees")
+
+    def behavior_tree_loader(self):
+        task_manager = getattr(og, "task_manager", None)
+        return getattr(task_manager, "behavior_tree_loader", None)
+
+    def flow_chart_loader(self):
+        task_manager = getattr(og, "task_manager", None)
+        return getattr(task_manager, "flow_chart_loader", None)
 
     def set_node_type_combo_value(self, combo, node_type):
         combo.set_current_node_type(node_type)
@@ -671,7 +598,6 @@ class BehaviorTreeTab(Tab):
             self.load_selected_file(self.file_list.currentItem())
 
     def reload_templates(self):
-        self.template_combo.clear()
         try:
             from ok.gui.tasks.TemplateTab import load_coco
             names = set()
@@ -684,9 +610,81 @@ class BehaviorTreeTab(Tab):
                 for category in coco.get("categories", [])
                 if category.get("name")
             })
-            self.template_combo.addItems(sorted(names))
+            self.property_scroll.set_template_choices(sorted(names))
         except Exception as e:
             logger.error(f"Failed to load behavior tree template list: {e}")
+
+    def behavior_tree_choices(self):
+        loader = self.behavior_tree_loader()
+        tasks_by_path = getattr(loader, "tasks_by_path", {}) or {}
+        current_path = os.path.normcase(os.path.normpath(self.current_path or ""))
+        choices = []
+        for task in sorted(tasks_by_path.values(), key=lambda item: item.name):
+            tree_path = getattr(task, "tree_path", "")
+            if os.path.normcase(os.path.normpath(tree_path)) == current_path:
+                continue
+            choices.append((self.behavior_tree_label(tree_path), self.relative_tree_path(tree_path)))
+        return choices
+
+    def behavior_tree_label(self, tree_path):
+        loader = self.behavior_tree_loader()
+        tasks_by_path = getattr(loader, "tasks_by_path", {}) or {}
+        for task in tasks_by_path.values():
+            if os.path.normcase(os.path.normpath(getattr(task, "tree_path", ""))) == os.path.normcase(
+                    os.path.normpath(self.absolute_tree_path(tree_path))
+            ):
+                return task.name
+        return tree_path or ""
+
+    def flow_chart_choices(self):
+        loader = self.flow_chart_loader()
+        tasks_by_path = getattr(loader, "tasks_by_path", {}) or {}
+        return [
+            (task.name, self.relative_flow_path(getattr(task, "flow_path", "")))
+            for task in sorted(tasks_by_path.values(), key=lambda item: item.name)
+        ]
+
+    def flow_chart_label(self, flow_path):
+        loader = self.flow_chart_loader()
+        tasks_by_path = getattr(loader, "tasks_by_path", {}) or {}
+        for task in tasks_by_path.values():
+            if os.path.normcase(os.path.normpath(getattr(task, "flow_path", ""))) == os.path.normcase(
+                    os.path.normpath(self.absolute_flow_path(flow_path))
+            ):
+                return task.name
+        return flow_path or ""
+
+    def relative_tree_path(self, tree_path):
+        try:
+            return os.path.relpath(tree_path, self.tree_folder())
+        except ValueError:
+            return tree_path
+
+    def absolute_tree_path(self, tree_path):
+        if not tree_path:
+            return ""
+        if os.path.isabs(tree_path):
+            return tree_path
+        return os.path.join(self.tree_folder(), tree_path)
+
+    def flow_folder(self):
+        loader = self.flow_chart_loader()
+        if loader:
+            return loader.flow_folder
+        return os.path.abspath(os.path.join(self.tree_folder(), "..", "flows"))
+
+    def relative_flow_path(self, flow_path):
+        try:
+            return os.path.relpath(flow_path, self.flow_folder())
+        except ValueError:
+            return flow_path
+
+    def absolute_flow_path(self, flow_path):
+        if not flow_path:
+            return ""
+        if os.path.isabs(flow_path):
+            return flow_path
+        return os.path.join(self.flow_folder(), flow_path)
 
     def load_selected_file(self, current, previous=None):
         if current is None:
@@ -705,30 +703,34 @@ class BehaviorTreeTab(Tab):
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             ensure_tree_uid(data)
-            self.set_tree_data(path, data)
+            self.set_tree_data(path, data, reset_view=True)
         except Exception as e:
             logger.error(f"Failed to load behavior tree file {path}: {e}")
             self.notify_error(str(e))
 
-    def set_tree_data(self, path, data):
+    def set_tree_data(self, path, data, reset_view=None):
+        previous_path = self.current_path
         self.current_path = path
         self.tree_data = data
         self.node_by_uid = {}
         self.item_by_uid = {}
-        self.name_edit.blockSignals(True)
-        self.description_edit.blockSignals(True)
-        self.name_edit.setText(data.get("name", "") if data else "")
-        self.description_edit.setText(data.get("description", "") if data else "")
-        self.name_edit.blockSignals(False)
-        self.description_edit.blockSignals(False)
-        self.rebuild_tree_widget()
+        self.property_scroll.load_task_header(
+            data.get("name", "") if data else "",
+            data.get("description", "") if data else "",
+            bool(data.get(VISIBLE_IN_TASK_LIST_KEY, True)) if data else True,
+            block_signals=True,
+        )
+        if reset_view is None:
+            reset_view = bool(path) and os.path.normcase(os.path.normpath(path)) != os.path.normcase(os.path.normpath(previous_path or ""))
+        self.rebuild_tree_widget(reset_view=reset_view)
+        self.apply_cached_node_statuses()
         self.update_run_buttons()
 
-    def rebuild_tree_widget(self):
+    def rebuild_tree_widget(self, reset_view=False):
         self.tree_widget.clear()
         self.node_by_uid = {}
         self.item_by_uid = {}
-        self.node_json_edit.clear()
+        self.property_scroll.set_advanced_json("")
         self.clear_node_form()
         self.graph_view.rebuild(None)
         if not self.tree_data:
@@ -737,8 +739,8 @@ class BehaviorTreeTab(Tab):
         if isinstance(root, dict):
             self.tree_widget.addTopLevelItem(self.create_node_item(root))
             self.tree_widget.expandAll()
-            self.graph_view.rebuild(root)
-            self.clear_node_statuses()
+            self.graph_view.rebuild(root, reset_view=reset_view)
+            self.graph_view.clear_statuses()
 
     def create_node_item(self, node):
         uid = node.get("uid")
@@ -775,8 +777,10 @@ class BehaviorTreeTab(Tab):
             return
         if not self.tree_data:
             return
-        self.tree_data["name"] = self.name_edit.text()
-        self.tree_data["description"] = self.description_edit.text()
+        header = self.property_scroll.read_task_header()
+        self.tree_data["name"] = header["name"]
+        self.tree_data["description"] = header["description"]
+        self.tree_data[VISIBLE_IN_TASK_LIST_KEY] = header["visible_in_task_list"]
 
     def current_node(self):
         item = self.tree_widget.currentItem()
@@ -786,119 +790,48 @@ class BehaviorTreeTab(Tab):
 
     def clear_node_form(self):
         self.updating_node_form = True
-        self.selected_node_name_edit.clear()
-        self.selected_node_type_combo.set_current_node_type("sequence")
-        self.selected_node_enabled_check.setChecked(False)
-        self.selected_node_comment_edit.clear()
+        self.property_scroll.clear_selected_node("sequence")
         self.clear_param_form()
         self.updating_node_form = False
 
     def load_node_form(self, node):
         self.updating_node_form = True
-        self.selected_node_name_edit.setText(node.get("name", ""))
-        node_type = node.get("type", "sequence")
-        self.set_node_type_combo_value(self.selected_node_type_combo, node_type)
-        self.selected_node_enabled_check.setChecked(bool(node.get("enabled", True)))
-        self.selected_node_comment_edit.setPlainText(node.get("comment", ""))
+        self.property_scroll.load_selected_node(
+            node,
+            "sequence",
+            json.dumps(self.clean_node_for_json(node), ensure_ascii=False, indent=2),
+        )
+        self.set_node_type_combo_value(self.selected_node_type_combo, node.get("type", "sequence"))
         self.updating_node_form = False
         self.rebuild_param_form(node)
         self.scroll_property_to_top()
 
     def rebuild_param_form(self, node):
-        self.clear_param_form()
-        specs = behavior_tree_node_param_specs(node, og.task_manager.behavior_tree_loader.registry)
-        params = node.setdefault("params", {})
-        for spec in specs:
-            widget = self.create_param_widget(spec, params.get(spec.name, spec.default))
-            self.param_widgets[spec.name] = (spec, widget)
-            self.param_form_layout.addRow(self.tr(spec.label or spec.name), widget)
+        loader = self.behavior_tree_loader()
+        registry = loader.registry if loader else None
+        self.param_widgets = self.node_param_editor.rebuild(node, registry)
 
     def clear_param_form(self):
-        self.param_widgets = {}
-        while self.param_form_layout.rowCount():
-            self.param_form_layout.removeRow(0)
-
-    def create_param_widget(self, spec: BehaviorTreeParamSpec, value):
-        value_type = spec.value_type
-        if value_type == "bool":
-            widget = QCheckBox()
-            widget.setChecked(bool(value))
-            widget.toggled.connect(self.update_selected_node_from_form)
-            return widget
-        if value_type == "int":
-            widget = QSpinBox()
-            widget.setRange(-999999, 999999)
-            widget.setValue(int(value or 0))
-            widget.valueChanged.connect(self.update_selected_node_from_form)
-            return widget
-        if value_type == "float":
-            widget = QDoubleSpinBox()
-            widget.setRange(-999999, 999999)
-            widget.setDecimals(4)
-            widget.setSingleStep(0.1)
-            widget.setValue(float(value or 0))
-            widget.valueChanged.connect(self.update_selected_node_from_form)
-            return widget
-        if value_type in {"choice", "template", "screen"}:
-            widget = QComboBox()
-            widget.setProperty("behavior_tree_param_name", spec.name)
-            make_combo_searchable(widget)
-            for item in self.param_choices(spec):
-                widget.addItem(str(item))
-            if value not in (None, "") and widget.findText(str(value)) < 0:
-                widget.addItem(str(value))
-            index = widget.findText(str(value)) if value not in (None, "") else -1
-            if index >= 0:
-                widget.setCurrentIndex(index)
-            widget.currentTextChanged.connect(self.on_param_choice_changed)
-            return widget
-        if value_type == "template_list":
-            widget = TemplateListEditor(
-                self.param_choices(BehaviorTreeParamSpec(spec.name, "template")),
-                value,
-                self.update_selected_node_from_form,
-                self.tr("Add Template"),
-                self.tr("Remove"),
-            )
-            return widget
-        if value_type == "json":
-            widget = QPlainTextEdit()
-            widget.setMaximumHeight(72)
-            widget.setPlainText("" if value is None else json.dumps(value, ensure_ascii=False))
-            widget.textChanged.connect(self.update_selected_node_from_form)
-            return widget
-        widget = QLineEdit()
-        widget.setText("" if value is None else str(value))
-        widget.textChanged.connect(self.update_selected_node_from_form)
-        return widget
+        self.node_param_editor.clear()
+        self.param_widgets = self.node_param_editor.param_widgets
 
     def param_choices(self, spec):
         if spec.value_type == "template":
-            return [self.template_combo.itemText(index) for index in range(self.template_combo.count())]
+            return self.property_scroll.template_choices()
         if spec.value_type == "screen":
             screens = self.tree_data.get("screens") or {} if self.tree_data else {}
             return sorted(screens.keys())
+        if spec.value_type == FLOW_TYPE_BEHAVIOR_TREE:
+            return self.behavior_tree_choices()
+        if spec.value_type == FLOW_TYPE_FLOW_CHART:
+            return self.flow_chart_choices()
         if callable(spec.choices):
-            return spec.choices()
-        return list(spec.choices or [])
-
-    def read_param_widget(self, spec, widget):
-        if isinstance(widget, QCheckBox):
-            return widget.isChecked()
-        if isinstance(widget, QSpinBox):
-            return widget.value()
-        if isinstance(widget, QDoubleSpinBox):
-            return widget.value()
-        if isinstance(widget, QComboBox):
-            return widget.currentText()
-        if isinstance(widget, QPlainTextEdit):
-            text = widget.toPlainText().strip()
-            if not text:
-                return None
-            return json.loads(text)
-        if isinstance(widget, TemplateListEditor):
-            return widget.values()
-        return widget.text()
+            choices = spec.choices()
+        else:
+            choices = list(spec.choices or [])
+        if spec.value_type == "choice":
+            return localize_choice_items(choices)
+        return choices
 
     def update_selected_node_from_form(self):
         if self.updating_node_form or self.is_current_tree_busy():
@@ -906,24 +839,15 @@ class BehaviorTreeTab(Tab):
         node = self.current_node()
         if not node:
             return
-        node["name"] = self.selected_node_name_edit.text()
-        node["type"] = self.selected_node_type_combo.current_node_type()
-        if self.selected_node_enabled_check.isChecked():
+        header = self.property_scroll.read_selected_node_header()
+        node["name"] = header["name"]
+        node["type"] = header["type"]
+        if header["enabled"]:
             node.pop("enabled", None)
         else:
             node["enabled"] = False
-        node["comment"] = self.selected_node_comment_edit.toPlainText()
-        params = node.setdefault("params", {})
-        for name, (spec, widget) in self.param_widgets.items():
-            try:
-                value = self.read_param_widget(spec, widget)
-            except Exception as e:
-                self.notify_error(f"{name}: {e}")
-                continue
-            if value in (None, "") and not spec.required:
-                params.pop(name, None)
-            else:
-                params[name] = value
+        node["comment"] = header["comment"]
+        self.node_param_editor.write_to_node(node, self.notify_error)
         self.refresh_selected_node_after_form_change(node)
 
     def on_selected_node_type_changed(self, node_type):
@@ -950,7 +874,7 @@ class BehaviorTreeTab(Tab):
         if not node:
             return
         sender = self.sender()
-        param_name = sender.property("behavior_tree_param_name") if sender else ""
+        param_name = self.node_param_editor.param_name_from_sender(sender)
         self.update_selected_node_from_form()
         if node.get("type") in {"action", "condition"} and param_name in {"action", "condition"}:
             uid = node.get("uid")
@@ -979,13 +903,18 @@ class BehaviorTreeTab(Tab):
                 detail = f"{detail}: {params.get('action')}"
             elif params.get("condition"):
                 detail = f"{detail}: {params.get('condition')}"
+            elif node.get("type") == "subtree" and params.get("tree_path"):
+                detail = f"{detail}: {self.behavior_tree_label(params.get('tree_path'))}"
+            elif node.get("type") == "run_flow_chart" and params.get("flow_path"):
+                detail = f"{detail}: {self.flow_chart_label(params.get('flow_path'))}"
             graph_item.detail_item.setPlainText(detail)
         self.update_node_json_from_node(node)
 
     def update_node_json_from_node(self, node):
-        self.node_json_edit.blockSignals(True)
-        self.node_json_edit.setPlainText(json.dumps(self.clean_node_for_json(node), ensure_ascii=False, indent=2))
-        self.node_json_edit.blockSignals(False)
+        self.property_scroll.set_advanced_json(
+            json.dumps(self.clean_node_for_json(node), ensure_ascii=False, indent=2),
+            block_signals=True,
+        )
 
     def clean_node_for_json(self, node):
         if isinstance(node, dict):
@@ -1013,7 +942,7 @@ class BehaviorTreeTab(Tab):
         if not old_node:
             return
         try:
-            new_node = json.loads(self.node_json_edit.toPlainText() or "{}")
+            new_node = json.loads(self.property_scroll.read_advanced_json() or "{}")
         except json.JSONDecodeError as e:
             raise ValueError(f"Selected node JSON is invalid: {e}")
         if not isinstance(new_node, dict):
@@ -1052,6 +981,12 @@ class BehaviorTreeTab(Tab):
             node["params"] = {"seconds": 1}
         elif node_type == "screenshot":
             node["params"] = {"name": "behavior_tree_screenshot"}
+        elif node_type == "subtree":
+            choices = self.behavior_tree_choices()
+            node["params"] = {"tree_path": choices[0][1] if choices else ""}
+        elif node_type == "run_flow_chart":
+            choices = self.flow_chart_choices()
+            node["params"] = {"flow_path": choices[0][1] if choices else ""}
         return node
 
     def add_child_node(self):
@@ -1177,18 +1112,39 @@ class BehaviorTreeTab(Tab):
             self.tree_widget.scrollToItem(item)
         self.graph_view.select_uid(uid)
 
+    def open_child_visual_flow(self, uid):
+        reference = self.child_visual_flow_reference(self.node_by_uid.get(uid))
+        if not reference:
+            return False
+        flow_type, path = reference
+        navigator = getattr(self, "visual_flow_navigator", None)
+        if navigator and hasattr(navigator, "open_resource"):
+            return navigator.open_resource(flow_type, path)
+        return False
+
+    def child_visual_flow_reference(self, node):
+        if not node:
+            return None
+        params = node.get("params") or {}
+        node_type = node.get("type")
+        if node_type == "subtree" and params.get("tree_path"):
+            return FLOW_TYPE_BEHAVIOR_TREE, self.absolute_tree_path(params.get("tree_path"))
+        if node_type == "run_flow_chart" and params.get("flow_path"):
+            return FLOW_TYPE_FLOW_CHART, self.absolute_flow_path(params.get("flow_path"))
+        return None
+
     def insert_template(self):
         if self.is_current_tree_busy():
             self.notify_error(self.tr("Stop the task before editing the behavior tree."))
             return
-        template = self.template_combo.currentText()
+        template = self.property_scroll.current_template()
         if not template:
             return
         try:
-            node = json.loads(self.node_json_edit.toPlainText() or "{}")
+            node = json.loads(self.property_scroll.read_advanced_json() or "{}")
             params = node.setdefault("params", {})
             params["template"] = template
-            self.node_json_edit.setPlainText(json.dumps(node, ensure_ascii=False, indent=2))
+            self.property_scroll.set_advanced_json(json.dumps(node, ensure_ascii=False, indent=2))
         except Exception as e:
             self.notify_error(str(e))
 
@@ -1207,9 +1163,14 @@ class BehaviorTreeTab(Tab):
         data = create_default_behavior_tree(f"行为树任务 {index}")
         self.write_tree(path, data)
         self.current_path = path
-        og.task_manager.refresh_behavior_tree_tasks()
+        task_manager = getattr(og, "task_manager", None)
+        if task_manager:
+            task_manager.refresh_behavior_tree_tasks()
         self.reload_file_list()
         self.select_path(path)
+
+    def create_visual_flow(self):
+        self.create_tree()
 
     def copy_tree(self):
         if self.is_current_tree_busy():
@@ -1229,9 +1190,14 @@ class BehaviorTreeTab(Tab):
         data["name"] = f"{data.get('name', source_name)} Copy"
         self.write_tree(path, data)
         self.current_path = path
-        og.task_manager.refresh_behavior_tree_tasks()
+        task_manager = getattr(og, "task_manager", None)
+        if task_manager:
+            task_manager.refresh_behavior_tree_tasks()
         self.reload_file_list()
         self.select_path(path)
+
+    def copy_visual_flow(self):
+        self.copy_tree()
 
     def delete_tree(self):
         if self.is_current_tree_busy():
@@ -1245,9 +1211,14 @@ class BehaviorTreeTab(Tab):
         path = self.current_path
         if os.path.exists(path):
             os.remove(path)
-        og.task_manager.refresh_behavior_tree_tasks()
+        task_manager = getattr(og, "task_manager", None)
+        if task_manager:
+            task_manager.refresh_behavior_tree_tasks()
         self.current_path = None
         self.reload_file_list()
+
+    def delete_visual_flow(self):
+        self.delete_tree()
 
     def save_tree(self):
         if self.is_current_tree_busy():
@@ -1258,9 +1229,13 @@ class BehaviorTreeTab(Tab):
         try:
             self.apply_node_json()
             ensure_tree_uid(self.tree_data)
-            validate_behavior_tree(self.tree_data, og.task_manager.behavior_tree_loader.registry)
+            loader = self.behavior_tree_loader()
+            registry = loader.registry if loader else None
+            validate_behavior_tree(self.tree_data, registry)
             self.write_tree(self.current_path, self.tree_data)
-            og.task_manager.refresh_behavior_tree_tasks()
+            task_manager = getattr(og, "task_manager", None)
+            if task_manager:
+                task_manager.refresh_behavior_tree_tasks()
             self.set_tree_data(self.current_path, self.tree_data)
             return True
         except Exception as e:
@@ -1268,82 +1243,44 @@ class BehaviorTreeTab(Tab):
             self.notify_error(str(e))
             return False
 
+    def save_visual_flow(self):
+        return self.save_tree()
+
     def refresh_tasks(self):
-        og.task_manager.refresh_behavior_tree_tasks()
+        task_manager = getattr(og, "task_manager", None)
+        if task_manager:
+            task_manager.refresh_behavior_tree_tasks()
         self.reload_file_list()
         self.reload_templates()
 
+    def refresh_visual_flows(self):
+        self.refresh_tasks()
+
     def run_selected_tree(self):
-        if not self.current_path:
-            return
-        if not self.save_tree():
-            return
-        task = self.current_tree_task()
-        if task:
-            og.app.start_controller.start(task)
-            self.update_run_buttons(task)
+        self.run_selected_task()
 
     def current_tree_task(self):
+        return self.current_visual_flow_task()
+
+    def current_visual_flow_task(self):
         if not self.current_path:
             return None
-        tasks_by_path = getattr(og.task_manager.behavior_tree_loader, "tasks_by_path", None)
+        loader = self.behavior_tree_loader()
+        tasks_by_path = getattr(loader, "tasks_by_path", None)
         if not tasks_by_path:
             return None
         return tasks_by_path.get(os.path.normpath(self.current_path))
 
     def stop_running_tree(self):
-        task = self.current_tree_task()
-        current_task = getattr(og.executor, "current_task", None)
-        if task and hasattr(og.executor, "cancel_onetime_task"):
-            og.executor.cancel_onetime_task(task)
-        elif current_task is task and hasattr(og.executor, "stop_current_task"):
-            og.executor.stop_current_task()
-        elif task and hasattr(task, "disable"):
-            task.disable()
-        self.update_run_buttons(task)
-
-    def on_task_changed(self, task):
-        current = self.current_tree_task()
-        if task is None or task is current:
-            self.update_run_buttons(current)
-
-    def update_run_buttons(self, task=None):
-        task = task or self.current_tree_task()
-        running = bool(task and task.running)
-        queued = bool(task and task.enabled and not task.running)
-        self.stop_button.setEnabled(running or queued)
-        self.run_button.setEnabled(not running)
-        self.set_editor_enabled(not (running or queued))
+        self.stop_running_task()
 
     def is_current_tree_busy(self):
-        task = self.current_tree_task()
-        return bool(task and (task.running or task.enabled))
+        return self.is_current_visual_flow_busy()
 
     def set_editor_enabled(self, enabled):
-        for widget in [
-            self.new_button,
-            self.copy_button,
-            self.delete_button,
-            self.save_button,
-            self.name_edit,
-            self.description_edit,
-            self.node_type_combo,
-            self.add_child_button,
-            self.copy_node_button,
-            self.remove_node_button,
-            self.move_up_button,
-            self.move_down_button,
-            self.template_combo,
-            self.insert_template_button,
-            self.selected_node_name_edit,
-            self.selected_node_type_combo,
-            self.selected_node_enabled_check,
-            self.selected_node_comment_edit,
-            self.node_json_edit,
-        ]:
-            widget.setEnabled(enabled)
-        for _name, (_spec, widget) in self.param_widgets.items():
-            widget.setEnabled(enabled)
+        super().set_editor_enabled(enabled)
+        self.property_scroll.set_panel_editor_enabled(enabled)
+        self.node_param_editor.set_widgets_enabled(enabled)
 
     def write_tree(self, path, data):
         with open(path, "w", encoding="utf-8") as f:
@@ -1375,27 +1312,73 @@ class BehaviorTreeTab(Tab):
             self.regenerate_node_uids(child)
 
     def on_node_status(self, task, event):
-        if not self.tree_data or event.get("tree_uid") != self.tree_data.get("uid"):
+        visual_flow_type = event.get(VISUAL_FLOW_TYPE_KEY)
+        if visual_flow_type and visual_flow_type != FLOW_TYPE_BEHAVIOR_TREE:
             return
-        uid = event.get("node_uid")
-        item = self.item_by_uid.get(uid)
-        if not item:
+        if not self.status_store.update(event):
             return
+        if not self.tree_data:
+            return
+        if not self.status_store.matches(event, self.tree_data.get("uid"), self.current_path):
+            return
+        uid = event_node_uid(event)
         status = event.get("status", "")
         if uid == self.tree_data.get("root", {}).get("uid") and status == "running":
             self.clear_node_statuses()
-        item.setText(2, status)
-        color = {
-            "running": QColor("#f2c94c"),
-            "success": QColor("#27ae60"),
-            "failure": QColor("#eb5757"),
-            "error": QColor("#eb5757"),
-            "skipped": QColor("#8a8a8a"),
-        }.get(status, QColor("#ffffff"))
-        for column in range(3):
-            item.setBackground(column, color)
+        self.apply_cached_node_statuses()
+        item = self.item_by_uid.get(uid)
+        if item:
+            self.tree_widget.scrollToItem(item)
+
+    def cache_node_status(self, tree_uid, node_uid, event):
+        event = dict(event)
+        event.setdefault("tree_uid", tree_uid)
+        event.setdefault("node_uid", node_uid)
+        self.status_store.update(event)
+
+    def cache_node_status_by_path(self, tree_path, node_uid, event):
+        event = dict(event)
+        event.setdefault("tree_path", tree_path)
+        event.setdefault("node_uid", node_uid)
+        self.status_store.update(event)
+
+    def status_path_key(self, path):
+        if not path:
+            return ""
+        loader = self.behavior_tree_loader()
+        if loader is not None and hasattr(loader, "tree_path_key"):
+            try:
+                return loader.tree_path_key(path)
+            except Exception:
+                logger.debug(f"Failed to normalize behavior tree path with loader: {path}", exc_info=True)
+        if not os.path.isabs(path):
+            path = os.path.join(self.tree_folder(), path)
+        return os.path.normcase(os.path.normpath(path))
+
+    def apply_cached_node_statuses(self):
+        if not self.tree_data:
+            return
+        statuses = self.status_store.statuses_for(self.tree_data.get("uid"), self.current_path)
+        self.clear_node_statuses()
+        for uid, status in statuses.items():
+            self.apply_node_status_to_views(uid, status, scroll=False)
+
+    def apply_node_status_to_views(self, uid, status, scroll=True):
+        item = self.item_by_uid.get(uid)
+        if item:
+            item.setText(2, status)
+            color = {
+                "running": QColor("#f2c94c"),
+                "success": QColor("#27ae60"),
+                "failure": QColor("#eb5757"),
+                "error": QColor("#eb5757"),
+                "skipped": QColor("#8a8a8a"),
+            }.get(status, QColor("#ffffff"))
+            for column in range(3):
+                item.setBackground(column, color)
+            if scroll:
+                self.tree_widget.scrollToItem(item)
         self.graph_view.set_node_status(uid, status)
-        self.tree_widget.scrollToItem(item)
 
     def clear_node_statuses(self):
         for item in self.item_by_uid.values():
@@ -1406,12 +1389,12 @@ class BehaviorTreeTab(Tab):
 
     def on_screenshot(self, task, name, frame):
         if self.tree_data and getattr(task, "tree_uid", None) == self.tree_data.get("uid"):
-            self.last_screenshot_label.setText(name)
+            self.property_scroll.set_last_screenshot_name(name)
             self.set_screenshot_preview(frame)
 
     def set_screenshot_preview(self, frame):
         if frame is None:
-            self.screenshot_preview.clear()
+            self.property_scroll.set_screenshot_pixmap(None)
             return
         height, width = frame.shape[:2]
         if len(frame.shape) == 2:
@@ -1420,7 +1403,7 @@ class BehaviorTreeTab(Tab):
             rgb = frame[:, :, :3][:, :, ::-1].copy()
             image = QImage(rgb.data, width, height, rgb.strides[0], QImage.Format_RGB888)
         pixmap = QPixmap.fromImage(image.copy())
-        self.screenshot_preview.setPixmap(
+        self.property_scroll.set_screenshot_pixmap(
             pixmap.scaled(360, 180, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         )
 
@@ -1429,7 +1412,8 @@ class BehaviorTreeTab(Tab):
         show_info_bar(self.window(), message, title=self.tr("Error"), error=True)
 
     def update_error_label(self):
-        errors = getattr(og.task_manager.behavior_tree_loader, "errors", {})
+        loader = self.behavior_tree_loader()
+        errors = getattr(loader, "errors", {})
         if not errors:
             self.error_label.hide()
             self.error_label.setText("")

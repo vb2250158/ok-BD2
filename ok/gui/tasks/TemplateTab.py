@@ -53,21 +53,44 @@ class CocoData(TypedDict):
 
 
 def ensure_template_folder():
-    folder = os.path.join(os.getcwd(), TEMPLATE_FOLDER)
+    folder = _configured_template_folder()
     if not os.path.exists(folder):
         os.makedirs(folder, exist_ok=True)
     return folder
 
 
 def get_coco_path():
+    configured_path = _configured_coco_path()
+    if configured_path:
+        ensure_template_folder()
+        return configured_path
     return os.path.join(ensure_template_folder(), COCO_JSON)
+
+
+def _configured_coco_path():
+    template_matching = getattr(og, "config", {}).get("template_matching") if getattr(og, "config", None) else None
+    if not isinstance(template_matching, dict):
+        return None
+    coco_path = str(template_matching.get("coco_feature_json") or "").strip()
+    if not coco_path:
+        return None
+    if os.path.isabs(coco_path):
+        return os.path.normpath(coco_path)
+    return os.path.normpath(os.path.join(os.getcwd(), coco_path))
+
+
+def _configured_template_folder():
+    coco_path = _configured_coco_path()
+    if coco_path:
+        return os.path.dirname(coco_path)
+    return os.path.join(os.getcwd(), TEMPLATE_FOLDER)
 
 
 def load_coco() -> CocoData:
     path = get_coco_path()
     if os.path.exists(path):
         try:
-            with open(path, 'r', encoding='utf-8') as f:
+            with open(path, 'r', encoding='utf-8-sig') as f:
                 return json.load(f)
         except Exception as e:
             logger.error(f"Failed to load COCO json: {e}")
@@ -568,7 +591,7 @@ class TemplateTab(QWidget):
         self.delete_btn.setVisible(has_sel)
 
     def take_screenshot(self):
-        """Capture a frame and save it to ok_templates."""
+        """Capture a frame and save it to the configured template folder."""
         try:
             if og.device_manager.capture_method is None:
                 from ok.gui.util.Alert import alert_error

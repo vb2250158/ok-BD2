@@ -88,12 +88,16 @@ class DebugTab(Tab):
         if self.config.get('target_task') in class_names:
             self.tasks_combo_box.setText(self.config.get('target_task'))
             self.task_changed(self.config.get('target_task'))
+        elif not class_names:
+            self.tasks_combo_box.setEnabled(False)
+            self.config['target_task'] = ""
         else:
             self.tasks_combo_box.setCurrentIndex(0)
             self.config['target_task'] = class_names[0]
 
         self.call_button = PushButton(self.tr("Call"))
         self.call_button.clicked.connect(lambda: self.handler.post(self.call))
+        self.call_button.setEnabled(bool(class_names))
 
         call_task_layout.addWidget(self.call_button)
 
@@ -149,6 +153,9 @@ class DebugTab(Tab):
         func_name = self.target_function_edit.text()
         task_name = self.config.get('target_task')
         task = og.executor.get_task_by_class_name(task_name)
+        if task is None:
+            alert_error(self.tr("No task available"))
+            return
 
         if not hasattr(task, func_name):
             alert_error(self.tr(f"No such attr: {func_name}"))
@@ -180,7 +187,11 @@ class DebugTab(Tab):
 
     def ocr_log(self):
         try:
-            result = og.executor.get_all_tasks()[0].ocr(log=True)
+            tasks = og.executor.get_all_tasks()
+            if not tasks:
+                alert_error(self.tr("No task available"))
+                return
+            result = tasks[0].ocr(log=True)
             self.update_result_text.emit(str(result))
             alert_info(self.tr(f"OCR success (Logged): {result}"))
             folder = og.ok.screenshot.screenshot_folder
@@ -191,8 +202,12 @@ class DebugTab(Tab):
             return
 
     def task_changed(self, text):
+        if not text:
+            return
         self.config['target_task'] = text
         task = og.executor.get_task_by_class_name(text)
+        if task is None:
+            return
         functions = [func for func in dir(task)]
         completer = QCompleter(functions, self.target_function_edit)
         completer.setCaseSensitivity(Qt.CaseInsensitive)

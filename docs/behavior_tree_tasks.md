@@ -26,7 +26,7 @@
 
 ## 目标
 
-ok-script 支持用 JSON 编写行为树任务。`ok_tasks/trees` 下的每个 JSON 文件会被加载成一个普通可运行任务，并显示在现有 Tasks 页面。
+ok-script 支持用 JSON 编写行为树任务。`ok_tasks/trees` 下的每个 JSON 文件会被加载成一个可运行任务；默认显示在现有 Tasks 页面，也可以通过 JSON 配置隐藏。
 
 框架负责：
 
@@ -96,7 +96,7 @@ ok_tasks/
 
 5. 刷新并运行。
 
-   保存 JSON 后在 `Behavior Trees` 页面点击刷新。合法行为树会同时出现在普通 Tasks 页面和行为树编辑页。运行时节点会按 `running`、`success`、`failure`、`error`、`skipped` 高亮。
+   保存 JSON 后在 `Behavior Trees` 页面点击刷新。合法行为树会出现在行为树编辑页；`visibleInTaskList` 未设为 `false` 的行为树也会出现在普通 Tasks 页面。运行时节点会按 `running`、`success`、`failure`、`error`、`skipped` 高亮。
 
 6. 项目专属逻辑放到扩展注册表。
 
@@ -130,6 +130,7 @@ ok_tasks/
 
 - `description`
 - `enabled`
+- `visibleInTaskList`
 - `blackboard`
 - `screens`
 - `metadata`
@@ -259,6 +260,30 @@ ok_tasks/
 ### `screenshot`
 
 截取并记录当前画面，用于诊断。
+
+### `subtree`
+
+执行另一个行为树 JSON。子树通过文件路径引用，不通过树 UID 引用；UID 只用于节点身份。
+
+路径可以写相对 `ok_tasks/trees` 的路径，编辑器会优先保存相对路径：
+
+```json
+{
+  "uid": "node_auto_uid",
+  "type": "subtree",
+  "name": "执行领取奖励子树",
+  "params": {
+    "tree_path": "claim_rewards.json"
+  }
+}
+```
+
+每个 `subtree` 节点的 `enabled` 字段就是父行为树中的子树开关。父行为树显示在 Tasks 页面时，任务卡配置会把这些 `subtree` 节点列成折叠配置项：
+
+- 开启：父行为树运行到对应 `subtree` 节点时会执行该子树。
+- 关闭：父行为树 JSON 中对应 `subtree` 节点写入 `"enabled": false`，运行时该节点返回 `skipped`，子树不会执行。
+
+如果某个行为树只用于调试或只作为子树复用，可以在该行为树 JSON 顶层写入 `"visibleInTaskList": false`。它会从普通 Tasks 页面隐藏，但仍会被加载，也仍可被其它行为树的 `subtree` 节点引用。
 
 ## 黑板变量
 

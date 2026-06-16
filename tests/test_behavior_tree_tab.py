@@ -3,12 +3,13 @@ from types import SimpleNamespace
 
 import numpy as np
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QGraphicsView, QScrollArea, QSizePolicy
+from PySide6.QtWidgets import QApplication, QComboBox, QGraphicsPathItem, QGraphicsView, QLineEdit, QScrollArea, QSizePolicy
 
 from ok import og
 from ok.gui.tasks.BehaviorTreeTab import BehaviorTreeTab, NodeTypeDropdown, TemplateListEditor
-from ok.task.behavior_tree import default_behavior_tree_registry
+from ok.task.behavior_tree import VISIBLE_IN_TASK_LIST_KEY, default_behavior_tree_registry
 
 
 class DummyTaskManager:
@@ -65,6 +66,17 @@ def test_copy_tree_regenerates_uid_and_loads_copy(tmp_path):
     assert tab.tree_data["name"].endswith("Copy")
 
 
+def test_save_tree_commits_task_list_visibility(tmp_path):
+    tab = setup_tab(tmp_path)
+    tab.create_tree()
+
+    tab.visible_in_task_list_check.setChecked(False)
+    assert tab.save_tree() is True
+
+    saved = json.loads(open(tab.current_path, encoding="utf-8").read())
+    assert saved[VISIBLE_IN_TASK_LIST_KEY] is False
+
+
 def test_save_tree_commits_selected_node_json(tmp_path):
     tab = setup_tab(tmp_path)
     tab.create_tree()
@@ -103,14 +115,53 @@ def test_node_property_panel_reflects_params_and_updates_json(tmp_path):
     assert tab.tree_data["root"]["children"][1]["params"]["action"] == "relative_click"
     assert "x" in tab.param_widgets
     x_widget = tab.param_widgets["x"][1]
-    assert isinstance(x_widget, QDoubleSpinBox)
+    assert isinstance(x_widget, QLineEdit)
 
-    x_widget.setValue(0.25)
+    x_widget.setText("0.25")
     tab.selected_node_comment_edit.setPlainText("用于测试的注释")
 
     node = json.loads(tab.node_json_edit.toPlainText())
     assert node["params"]["x"] == 0.25
     assert node["comment"] == "用于测试的注释"
+
+
+def test_behavior_tree_graph_highlights_adjacent_edges_for_selected_node(tmp_path):
+    tab = setup_tab(tmp_path)
+    tree = {
+        "schemaVersion": 1,
+        "uid": "tree",
+        "name": "Tree",
+        "root": {
+            "uid": "root",
+            "type": "sequence",
+            "name": "Root",
+            "children": [
+                {"uid": "child", "type": "action", "name": "Child", "params": {"action": "relative_click"}},
+            ],
+        },
+    }
+
+    tab.set_tree_data(str(tmp_path / "tree.json"), tree)
+    tab.graph_view.select_uid("")
+    edge = tab.graph_view.edge_line_items[("root", "child")]
+    assert isinstance(edge, QGraphicsPathItem)
+    base_style = edge.pen().style()
+    base_color = edge.pen().color()
+
+    tab.graph_view.select_uid("child")
+
+    assert edge.pen().style() == Qt.CustomDashLine
+    assert edge.pen().color() == QColor("#4aa3ff")
+    first_offset = edge.pen().dashOffset()
+
+    tab.graph_view.tick_edge_animation()
+
+    assert edge.pen().dashOffset() != first_offset
+
+    tab.graph_view.select_uid("")
+
+    assert edge.pen().style() == base_style
+    assert edge.pen().color() == base_color
 
 
 def test_condition_node_uses_template_annotation_list_editor(tmp_path):
@@ -149,6 +200,7 @@ def test_node_type_dropdown_uses_cascading_categories_and_stable_values(tmp_path
     categories = {spec.category for spec in tab.node_type_combo.specs}
     assert {"Composite Node", "Condition Node", "Action Node", "Decorator Node"} <= categories
     assert any(spec.node_type == "condition" for spec in tab.node_type_combo.specs)
+    assert any(spec.node_type == "subtree" for spec in tab.node_type_combo.specs)
 
     tab.create_tree()
     root = tab.tree_widget.topLevelItem(0)
@@ -157,6 +209,26 @@ def test_node_type_dropdown_uses_cascading_categories_and_stable_values(tmp_path
     tab.add_child_node()
 
     assert tab.tree_data["root"]["children"][1]["type"] == "condition"
+
+
+def test_subtree_node_uses_behavior_tree_path_choice(tmp_path):
+    tab = setup_tab(tmp_path)
+    child_task = SimpleNamespace(name="可复用子树", tree_path=str(tmp_path / "child.json"))
+    og.task_manager.behavior_tree_loader.tasks_by_path[str(tmp_path / "child.json")] = child_task
+    tab.create_tree()
+    root = tab.tree_widget.topLevelItem(0)
+    tab.tree_widget.setCurrentItem(root)
+    tab.node_type_combo.set_current_node_type("subtree")
+
+    tab.add_child_node()
+
+    child = tab.tree_widget.topLevelItem(0).child(1)
+    tab.tree_widget.setCurrentItem(child)
+    combo = tab.param_widgets["tree_path"][1]
+    assert isinstance(combo, QComboBox)
+    assert combo.currentText() == "可复用子树"
+    assert combo.currentData() == "child.json"
+    assert tab.tree_data["root"]["children"][1]["params"]["tree_path"] == "child.json"
 
 
 def test_new_node_default_name_uses_node_type_label_instead_of_internal_value(tmp_path):
@@ -253,7 +325,7 @@ def test_graph_canvas_supports_drag_panning(tmp_path):
     tab = setup_tab(tmp_path)
     tab.create_tree()
 
-    assert tab.graph_view.dragMode() == QGraphicsView.ScrollHandDrag
+    assert tab.graph_view.dragMode() == QGraphicsView.NoDrag
     assert tab.graph_view.isInteractive()
     assert not tab.graph_view.scene.itemsBoundingRect().isNull()
     assert "_layout_width" not in tab.tree_data["root"]
@@ -261,7 +333,36 @@ def test_graph_canvas_supports_drag_panning(tmp_path):
     assert "_layout_width" not in node
 
 
-def test_graph_canvas_drags_even_when_pointer_starts_on_node(tmp_path):
+def test_graph_canvas_pans_with_middle_or_right_button_from_node(tmp_path):
+    app_instance = app()
+    tab = setup_tab(tmp_path)
+    tab.create_tree()
+    tab.graph_view.resize(320, 260)
+    tab.graph_view.resetTransform()
+    tab.graph_view.setSceneRect(0, 0, 1600, 1200)
+    tab.graph_view.horizontalScrollBar().setValue(500)
+    tab.graph_view.verticalScrollBar().setValue(420)
+    app_instance.processEvents()
+
+    uid = tab.tree_data["root"]["uid"]
+    node_item = tab.graph_view.node_items[uid]
+    start = tab.graph_view.mapFromScene(node_item.sceneBoundingRect().center())
+
+    for button in [Qt.MiddleButton, Qt.RightButton]:
+        tab.graph_view.horizontalScrollBar().setValue(500)
+        tab.graph_view.verticalScrollBar().setValue(420)
+        start_h = tab.graph_view.horizontalScrollBar().value()
+        start_v = tab.graph_view.verticalScrollBar().value()
+
+        QTest.mousePress(tab.graph_view.viewport(), button, pos=start)
+        QTest.mouseMove(tab.graph_view.viewport(), pos=start + QPoint(40, 35))
+        QTest.mouseRelease(tab.graph_view.viewport(), button, pos=start + QPoint(40, 35))
+
+        assert tab.graph_view.horizontalScrollBar().value() != start_h
+        assert tab.graph_view.verticalScrollBar().value() != start_v
+
+
+def test_graph_canvas_left_drag_does_not_pan_view(tmp_path):
     app_instance = app()
     tab = setup_tab(tmp_path)
     tab.create_tree()
@@ -282,8 +383,93 @@ def test_graph_canvas_drags_even_when_pointer_starts_on_node(tmp_path):
     QTest.mouseMove(tab.graph_view.viewport(), pos=start + QPoint(40, 35))
     QTest.mouseRelease(tab.graph_view.viewport(), Qt.LeftButton, pos=start + QPoint(40, 35))
 
+    assert tab.graph_view.horizontalScrollBar().value() == start_h
+    assert tab.graph_view.verticalScrollBar().value() == start_v
+
+
+def test_graph_canvas_left_drag_on_blank_area_pans_view(tmp_path):
+    app_instance = app()
+    tab = setup_tab(tmp_path)
+    tab.create_tree()
+    tab.graph_view.resize(320, 260)
+    tab.graph_view.resetTransform()
+    tab.graph_view.setSceneRect(0, 0, 1600, 1200)
+    tab.graph_view.horizontalScrollBar().setValue(500)
+    tab.graph_view.verticalScrollBar().setValue(420)
+    app_instance.processEvents()
+
+    start = QPoint(260, 220)
+    start_h = tab.graph_view.horizontalScrollBar().value()
+    start_v = tab.graph_view.verticalScrollBar().value()
+
+    QTest.mousePress(tab.graph_view.viewport(), Qt.LeftButton, pos=start)
+    QTest.mouseMove(tab.graph_view.viewport(), pos=start + QPoint(40, 35))
+    QTest.mouseRelease(tab.graph_view.viewport(), Qt.LeftButton, pos=start + QPoint(40, 35))
+
     assert tab.graph_view.horizontalScrollBar().value() != start_h
     assert tab.graph_view.verticalScrollBar().value() != start_v
+
+
+def test_graph_canvas_ctrl_wheel_zooms_view(tmp_path):
+    class WheelEvent:
+        def __init__(self):
+            self.accepted = False
+
+        def modifiers(self):
+            return Qt.ControlModifier
+
+        def angleDelta(self):
+            return QPoint(0, 120)
+
+        def accept(self):
+            self.accepted = True
+
+    tab = setup_tab(tmp_path)
+    event = WheelEvent()
+
+    tab.graph_view.wheelEvent(event)
+
+    assert event.accepted
+    assert tab.graph_view.zoom > 1.0
+
+
+def test_graph_canvas_rebuild_keeps_current_zoom_like_flow_chart_view(tmp_path):
+    tab = setup_tab(tmp_path)
+    tab.create_tree()
+    tab.graph_view.scale(1.4, 1.4)
+    tab.graph_view.zoom = 1.4
+    before_scale = tab.graph_view.transform().m11()
+    before_zoom = tab.graph_view.zoom
+
+    tab.graph_view.rebuild(tab.tree_data["root"])
+
+    assert tab.graph_view.zoom == before_zoom
+    assert abs(tab.graph_view.transform().m11() - before_scale) < 0.001
+
+
+def test_loading_behavior_tree_resets_tiny_zoom_to_readable_scale(tmp_path):
+    tab = setup_tab(tmp_path)
+    tree = {
+        "schemaVersion": 1,
+        "uid": "tree",
+        "name": "Tree",
+        "root": {
+            "uid": "root",
+            "type": "sequence",
+            "name": "Root",
+            "children": [
+                {"uid": "child", "type": "action", "name": "Child", "params": {"action": "relative_click"}},
+            ],
+        },
+    }
+    tab.graph_view.scale(0.35, 0.35)
+    tab.graph_view.zoom = 0.35
+
+    tab.set_tree_data(str(tmp_path / "tree.json"), tree, reset_view=True)
+
+    assert tab.graph_view.zoom == 1.0
+    assert abs(tab.graph_view.transform().m11() - 1.0) < 0.001
+    assert tab.graph_view.node_items["root"].sceneBoundingRect().width() >= 180
 
 
 def test_graph_canvas_clicking_node_still_selects_it(tmp_path):

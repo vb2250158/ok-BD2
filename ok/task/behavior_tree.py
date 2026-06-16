@@ -2,6 +2,7 @@ import copy
 import importlib
 import json
 import os
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -11,13 +12,24 @@ from typing import Callable
 import cv2
 from qfluentwidgets import FluentIcon
 
+from ok.feature.Box import Box
 from ok.gui.Communicate import communicate
 from ok.task.task import BaseTask
-from ok.util.config import Config
+from ok.task.ocr_errors import OCRUnavailableError
+from ok.task.visual_flow_loader import VisualFlowJsonLoader
+from ok.task.visual_flow_types import FLOW_TYPE_BEHAVIOR_TREE, FLOW_TYPE_FLOW_CHART, VISUAL_FLOW_TYPE_KEY
+from ok.task.visual_flow_runtime import (
+    VisualFlowExecutionFrame,
+    VisualFlowExecutionStack,
+    build_visual_flow_status_event,
+)
 from ok.util.file import sanitize_filename
 from ok.util.logger import Logger
 
 logger = Logger.get_logger(__name__)
+
+
+VISIBLE_IN_TASK_LIST_KEY = "visibleInTaskList"
 
 
 class BehaviorTreeStatus:
@@ -31,6 +43,24 @@ class BehaviorTreeStatus:
 
 class BehaviorTreeValidationError(ValueError):
     pass
+
+
+def behavior_tree_visible_in_task_list(tree_data: dict) -> bool:
+    return bool(tree_data.get("enabled", True)) and bool(tree_data.get(VISIBLE_IN_TASK_LIST_KEY, True))
+
+
+def iter_subtree_nodes(tree_data: dict):
+    def visit(node: dict):
+        if not isinstance(node, dict):
+            return
+        if node.get("type") == "subtree":
+            yield node
+        for child in node.get("children") or []:
+            yield from visit(child)
+
+    root = tree_data.get("root") if isinstance(tree_data, dict) else None
+    if isinstance(root, dict):
+        yield from visit(root)
 
 
 @dataclass(frozen=True)
@@ -106,6 +136,42 @@ class ScreenshotNodeType(BehaviorTreeNodeType):
     label = "Screenshot"
 
 
+class SubtreeNodeType(BehaviorTreeNodeType):
+    node_type = "subtree"
+    category = "Action Node"
+    label = "Subtree"
+    params = (
+        BehaviorTreeParamSpec("tree_path", FLOW_TYPE_BEHAVIOR_TREE, "Behavior Tree", "", True),
+    )
+
+
+class RunBehaviorTreeNodeType(BehaviorTreeNodeType):
+    node_type = "run_behavior_tree"
+    category = "Action Node"
+    label = "Run Behavior Tree"
+    params = (
+        BehaviorTreeParamSpec("tree_path", FLOW_TYPE_BEHAVIOR_TREE, "Behavior Tree", "", True),
+    )
+
+
+class RunFlowChartNodeType(BehaviorTreeNodeType):
+    node_type = "run_flow_chart"
+    category = "Action Node"
+    label = "Run Flow Chart"
+    params = (
+        BehaviorTreeParamSpec("flow_path", FLOW_TYPE_FLOW_CHART, "Flow Chart", "", True),
+    )
+
+
+class SubflowNodeType(BehaviorTreeNodeType):
+    node_type = "subflow"
+    category = "Action Node"
+    label = "Subflow"
+    params = (
+        BehaviorTreeParamSpec("flow_path", FLOW_TYPE_FLOW_CHART, "Flow Chart", "", True),
+    )
+
+
 class RepeatUntilNodeType(BehaviorTreeNodeType):
     node_type = "repeat_until"
     category = "Decorator Node"
@@ -179,6 +245,8 @@ class BehaviorTreeContext:
     tree: dict
     blackboard: dict = field(default_factory=dict)
     statuses: dict = field(default_factory=dict)
+    tree_path: str | None = None
+    execution_stack: VisualFlowExecutionStack | None = None
     current_uid: str | None = None
     last_screenshot_name: str | None = None
 
@@ -191,15 +259,19 @@ class BehaviorTreeContext:
         if message:
             self.task.info_set("Node Message", message)
         self.task.info_set("Behavior Tree Status", dict(self.statuses))
-        communicate.behavior_tree_node_status.emit(self.task, {
-            "tree_uid": self.tree.get("uid"),
-            "node_uid": uid,
-            "node_type": node.get("type"),
-            "status": status,
-            "message": message,
-            "result": result,
-            "statuses": dict(self.statuses),
-        })
+        communicate.behavior_tree_node_status.emit(
+            self.task,
+            build_visual_flow_status_event(
+                self.tree,
+                self.tree_path,
+                node,
+                status,
+                self.statuses,
+                message,
+                result,
+                self.execution_stack,
+            ),
+        )
 
 
 class BehaviorTreeRegistry:
@@ -312,6 +384,14 @@ def _template_params(params: dict, template: str):
     return scoped
 
 
+def _first_param(params: dict, keys: tuple[str, ...]):
+    for key in keys:
+        value = params.get(key)
+        if value not in (None, ""):
+            return value
+    return None
+
+
 def _find_template(context: BehaviorTreeContext, params: dict):
     if context.task.executor.feature_set is None:
         raise BehaviorTreeValidationError("template node requires template_matching FeatureSet")
@@ -334,6 +414,56 @@ def _find_template(context: BehaviorTreeContext, params: dict):
     context.blackboard["last_template"] = template
     context.blackboard["last_box"] = found
     return found
+
+
+def _resolve_ocr_box(context: BehaviorTreeContext, params: dict):
+    explicit_box = params.get("box")
+    if explicit_box not in (None, ""):
+        return explicit_box, True
+
+    template = _first_param(
+        params,
+        (
+            "box_template",
+            "scope_template",
+            "region_template",
+            "ocr_template",
+            "template",
+        ),
+    )
+    if not template:
+        return None, True
+
+    search_params = dict(params)
+    search_params["template"] = template
+    search_params["box"] = params.get("template_search_box")
+    if params.get("template_threshold") not in (None, ""):
+        search_params["threshold"] = params.get("template_threshold")
+    box = _find_template(context, search_params)
+    if box is None:
+        context.blackboard["last_ocr_box_template"] = template
+        context.blackboard["last_ocr_box"] = None
+        context.task.info_set("OCR Box Template", f"not found: {template}")
+        return None, False
+
+    resolved_box = _expand_box(box, int(params.get("box_padding", params.get("ocr_box_padding", 0)) or 0))
+    context.blackboard["last_ocr_box_template"] = template
+    context.blackboard["last_ocr_box"] = resolved_box
+    context.task.info_set("OCR Box Template", template)
+    return resolved_box, True
+
+
+def _expand_box(box, padding: int):
+    if padding <= 0:
+        return box
+    return Box(
+        max(0, box.x - padding),
+        max(0, box.y - padding),
+        box.width + padding * 2,
+        box.height + padding * 2,
+        getattr(box, "confidence", 1.0),
+        getattr(box, "name", None),
+    )
 
 
 def _template_visible(context: BehaviorTreeContext, template: str, params: dict) -> bool:
@@ -408,15 +538,186 @@ def _condition_current_screen_is(context: BehaviorTreeContext, params: dict) -> 
     return context.blackboard.get("current_screen") == screen
 
 
+def _condition_level_reached(context: BehaviorTreeContext, params: dict) -> bool:
+    current_level = _numeric_context_value(
+        context,
+        params,
+        "current_level",
+        ("current_level", "level", "Current Level", "Level"),
+    )
+    target_level = _numeric_context_value(
+        context,
+        params,
+        "target_level",
+        ("target_level", "Target Level"),
+    )
+    if current_level is None:
+        raise BehaviorTreeValidationError("level_reached requires current_level from params, blackboard, task info, or task attribute")
+    if target_level is None:
+        raise BehaviorTreeValidationError("level_reached requires target_level from params, blackboard, task info, or task attribute")
+    context.blackboard["current_level"] = current_level
+    context.blackboard["target_level"] = target_level
+    context.task.info_set("Current Level", current_level)
+    context.task.info_set("Target Level", target_level)
+    return current_level >= target_level
+
+
+def _condition_ocr_visible(context: BehaviorTreeContext, params: dict) -> bool:
+    match = params.get("match") or params.get("text") or params.get("regex")
+    if not match:
+        raise BehaviorTreeValidationError("ocr_visible requires params.match")
+    if params.get("regex") and isinstance(match, str):
+        match = re.compile(match)
+    box, box_ready = _resolve_ocr_box(context, params)
+    if not box_ready:
+        return False
+    try:
+        result = context.task.ocr(
+            x=float(params.get("x", 0)),
+            y=float(params.get("y", 0)),
+            to_x=float(params.get("to_x", 1)),
+            to_y=float(params.get("to_y", 1)),
+            width=int(params.get("width", 0) or 0),
+            height=int(params.get("height", 0) or 0),
+            box=box,
+            name=params.get("name"),
+            match=match,
+            threshold=float(params.get("threshold", 0) or 0),
+            target_height=int(params.get("target_height", 0) or 0),
+            log=bool(params.get("log", False)),
+            screenshot=bool(params.get("screenshot", False)),
+            lib=params.get("lib", "default"),
+        )
+    except OCRUnavailableError as exc:
+        _handle_ocr_unavailable(context, exc)
+        return False
+    context.blackboard["last_ocr_match"] = result
+    return bool(result)
+
+
+def _handle_ocr_unavailable(context: BehaviorTreeContext, exc: OCRUnavailableError):
+    message = str(exc)
+    context.blackboard["ocr_unavailable"] = message
+    info_set = getattr(context.task, "info_set", None)
+    if callable(info_set):
+        info_set("OCR Error", message)
+
+
+def _numeric_context_value(context: BehaviorTreeContext, params: dict, param_name: str, fallback_keys: tuple[str, ...]):
+    direct_value = params.get(param_name)
+    if direct_value not in (None, ""):
+        return _parse_level_number(direct_value)
+
+    key_value = params.get(f"{param_name}_key")
+    keys = []
+    if key_value:
+        keys.extend(key_value if isinstance(key_value, list) else [key_value])
+    keys.extend(fallback_keys)
+
+    for key in keys:
+        for source in (context.blackboard, getattr(context.task, "info", {})):
+            if isinstance(source, dict) and key in source:
+                parsed = _parse_level_number(source.get(key))
+                if parsed is not None:
+                    return parsed
+        if hasattr(context.task, key):
+            parsed = _parse_level_number(getattr(context.task, key))
+            if parsed is not None:
+                return parsed
+
+    metadata = context.tree.get("metadata") or {}
+    for key in keys:
+        if isinstance(metadata, dict) and key in metadata:
+            parsed = _parse_level_number(metadata.get(key))
+            if parsed is not None:
+                return parsed
+    return None
+
+
+def _parse_level_number(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    text = str(value)
+    match = re.search(r"\d+", text)
+    return int(match.group(0)) if match else None
+
+
+def _param_bool(value, default=False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("1", "true", "yes", "y", "on"):
+            return True
+        if text in ("0", "false", "no", "n", "off", ""):
+            return False
+    return bool(value)
+
+
+def _force_foreground_for_action(context: BehaviorTreeContext, params: dict) -> None:
+    if not _param_bool(params.get("force_foreground"), False):
+        return
+    try:
+        context.task.ensure_in_front()
+    except AttributeError:
+        context.task.info_set("Force Foreground", "unavailable")
+        return
+    context.task.info_set("Force Foreground", "ok")
+    wait = float(params.get("foreground_wait", 0.2) or 0)
+    if wait > 0:
+        context.task.sleep(wait)
+
+
 def _action_click_template(context: BehaviorTreeContext, params: dict) -> bool:
     box = _find_template(context, params)
     if box is None:
         return False
+    _force_foreground_for_action(context, params)
     relative_x = float(params.get("relative_x", 0.5))
     relative_y = float(params.get("relative_y", 0.5))
     after_sleep = float(params.get("after_sleep", 0))
     context.task.click_box(box, relative_x=relative_x, relative_y=relative_y, after_sleep=after_sleep)
     return True
+
+
+def _action_click_template_until_gone(context: BehaviorTreeContext, params: dict) -> bool:
+    if not _action_click_template(context, params):
+        return False
+    wait_params = dict(params)
+    wait_params["time_out"] = params.get("gone_time_out", params.get("gone_timeout", params.get("time_out", 3)))
+    wait_params["settle_time"] = params.get("gone_settle_time", params.get("settle_time", 0.2))
+    wait_params["raise_if_still_visible"] = params.get("raise_if_still_visible", True)
+    return _action_wait_template_gone(context, wait_params)
+
+
+def _action_wait_template_gone(context: BehaviorTreeContext, params: dict) -> bool:
+    template = _template_name(params)
+    if not template:
+        raise BehaviorTreeValidationError("wait_template_gone requires params.template")
+    time_out = float(params.get("time_out", params.get("timeout", 10)) or 10)
+    settle_time = float(params.get("settle_time", -1))
+
+    def template_gone():
+        return _find_template(context, params) is None
+
+    result = context.task.wait_until(
+        template_gone,
+        time_out=time_out,
+        settle_time=settle_time,
+        raise_if_not_found=False,
+    )
+    gone = bool(result)
+    context.task.info_set("Wait Template Gone", template)
+    context.task.info_set("Wait Template Gone Result", "gone" if gone else "still_visible")
+    if not gone and bool(params.get("raise_if_still_visible", params.get("raise_if_timeout", False))):
+        raise BehaviorTreeValidationError(f"Template still visible after {time_out:g}s: {template}")
+    return gone
 
 
 def _action_relative_click(context: BehaviorTreeContext, params: dict) -> bool:
@@ -425,6 +726,60 @@ def _action_relative_click(context: BehaviorTreeContext, params: dict) -> bool:
     after_sleep = float(params.get("after_sleep", 0))
     context.task.click_relative(x, y, after_sleep=after_sleep, name=params.get("name"))
     return True
+
+
+def _action_click_ocr(context: BehaviorTreeContext, params: dict) -> bool:
+    match = params.get("match") or params.get("text") or params.get("regex")
+    if not match:
+        raise BehaviorTreeValidationError("click_ocr requires params.match")
+    if params.get("regex") and isinstance(match, str):
+        match = re.compile(match)
+    box, box_ready = _resolve_ocr_box(context, params)
+    if not box_ready:
+        return False
+    try:
+        result = context.task.wait_click_ocr(
+            x=float(params.get("x", 0)),
+            y=float(params.get("y", 0)),
+            to_x=float(params.get("to_x", 1)),
+            to_y=float(params.get("to_y", 1)),
+            width=int(params.get("width", 0) or 0),
+            height=int(params.get("height", 0) or 0),
+            box=box,
+            name=params.get("name"),
+            match=match,
+            threshold=float(params.get("threshold", 0) or 0),
+            target_height=int(params.get("target_height", 0) or 0),
+            time_out=float(params.get("time_out", params.get("timeout", 0)) or 0),
+            raise_if_not_found=bool(params.get("raise_if_not_found", False)),
+            recheck_time=float(params.get("recheck_time", 0) or 0),
+            after_sleep=float(params.get("after_sleep", 0) or 0),
+            log=bool(params.get("log", False)),
+            screenshot=bool(params.get("screenshot", False)),
+            settle_time=float(params.get("settle_time", -1)),
+            lib=params.get("lib", "default"),
+        )
+    except OCRUnavailableError as exc:
+        _handle_ocr_unavailable(context, exc)
+        return False
+    return result is not None and result is not False
+
+
+def _action_click_level_up_confirm(context: BehaviorTreeContext, params: dict) -> bool:
+    target_level = _numeric_context_value(
+        context,
+        params,
+        "target_level",
+        ("target_level", "Target Level"),
+    )
+    if target_level is None:
+        pattern = r"确定\s*升至\s*\d+\s*级"
+    else:
+        pattern = rf"确定\s*升至\s*{target_level}\s*级"
+    ocr_params = dict(params)
+    ocr_params["match"] = pattern
+    ocr_params["regex"] = True
+    return _action_click_ocr(context, ocr_params)
 
 
 def _action_drag_relative(context: BehaviorTreeContext, params: dict) -> bool:
@@ -470,12 +825,43 @@ def _action_drag_template_to_template(context: BehaviorTreeContext, params: dict
     target_template = params.get("target_template") or params.get("to_template")
     if not source_template or not target_template:
         raise BehaviorTreeValidationError("drag_template_to_template requires source_template and target_template")
+    if bool(params.get("drag_all_targets", params.get("all_targets", False))):
+        return _action_drag_template_to_all_targets(context, params, source_template, target_template)
     source_box = _find_template(context, _template_params(params, source_template))
     if source_box is None:
         return False
     target_box = _find_template(context, _template_params(params, target_template))
     if target_box is None:
         return False
+    _drag_between_boxes(context, params, source_box, target_box)
+    return True
+
+
+def _action_drag_template_to_all_targets(
+        context: BehaviorTreeContext,
+        params: dict,
+        source_template: str,
+        target_template: str,
+) -> bool:
+    max_drag_count = int(params.get("max_drag_count", params.get("repeat", 20)) or 20)
+    target_recheck_sleep = float(params.get("target_recheck_sleep", 0) or 0)
+    dragged_count = 0
+    while max_drag_count <= 0 or dragged_count < max_drag_count:
+        source_box = _find_template(context, _template_params(params, source_template))
+        if source_box is None:
+            return dragged_count > 0
+        target_box = _find_template(context, _template_params(params, target_template))
+        if target_box is None:
+            break
+        _drag_between_boxes(context, params, source_box, target_box)
+        dragged_count += 1
+        if target_recheck_sleep > 0:
+            context.task.sleep(target_recheck_sleep)
+    context.blackboard["last_drag_count"] = dragged_count
+    return dragged_count > 0
+
+
+def _drag_between_boxes(context: BehaviorTreeContext, params: dict, source_box, target_box):
     source_relative_x = float(params.get("source_relative_x", params.get("relative_x", 0.5)))
     source_relative_y = float(params.get("source_relative_y", params.get("relative_y", 0.5)))
     target_relative_x = float(params.get("target_relative_x", 0.5))
@@ -494,7 +880,6 @@ def _action_drag_template_to_template(context: BehaviorTreeContext, params: dict
         after_sleep=after_sleep,
         settle_time=settle_time,
     )
-    return True
 
 
 def _action_detect_screen(context: BehaviorTreeContext, params: dict) -> bool:
@@ -542,7 +927,9 @@ def save_behavior_tree_frame(task, name, frame):
         timestamp = datetime.now().strftime("%H-%M-%S.%f")[:-3]
         file_name = sanitize_filename(f"{timestamp}_{name}.png")
         path = os.path.abspath(os.path.join(folder, file_name))
-        if cv2.imwrite(path, frame):
+        success, buffer = cv2.imencode(".png", frame)
+        if success:
+            buffer.tofile(path)
             return path
     except Exception as exc:
         logger.warning(f"save behavior tree frame failed: {exc}")
@@ -581,6 +968,40 @@ default_behavior_tree_registry.register_condition(
         BehaviorTreeParamSpec("threshold", "float", "Threshold", 0),
     ),
 )
+default_behavior_tree_registry.register_condition(
+    "level_reached",
+    _condition_level_reached,
+    params=(
+        BehaviorTreeParamSpec("target_level", "int", "Target Level", 30, True),
+        BehaviorTreeParamSpec("current_level", "string", "Current Level", ""),
+        BehaviorTreeParamSpec("current_level_key", "string", "Current Level Key", "current_level"),
+        BehaviorTreeParamSpec("target_level_key", "string", "Target Level Key", "target_level"),
+    ),
+)
+OCR_SCOPE_PARAMS = (
+    BehaviorTreeParamSpec("box", "json", "OCR Box", None),
+    BehaviorTreeParamSpec("box_template", "template", "OCR Box Template", ""),
+    BehaviorTreeParamSpec("template_search_box", "json", "Template Search Box", None),
+    BehaviorTreeParamSpec("template_threshold", "float", "Template Threshold", 0),
+    BehaviorTreeParamSpec("box_padding", "int", "OCR Box Padding", 0),
+)
+OCR_MATCH_PARAMS = (
+    BehaviorTreeParamSpec("match", "string", "OCR Match", "", True),
+    BehaviorTreeParamSpec("regex", "bool", "Use Regex", False),
+    *OCR_SCOPE_PARAMS,
+    BehaviorTreeParamSpec("x", "float", "X", 0),
+    BehaviorTreeParamSpec("y", "float", "Y", 0),
+    BehaviorTreeParamSpec("to_x", "float", "To X", 1),
+    BehaviorTreeParamSpec("to_y", "float", "To Y", 1),
+    BehaviorTreeParamSpec("threshold", "float", "Threshold", 0),
+    BehaviorTreeParamSpec("target_height", "int", "Target Height", 0),
+    BehaviorTreeParamSpec("screenshot", "bool", "Screenshot", False),
+)
+default_behavior_tree_registry.register_condition(
+    "ocr_visible",
+    _condition_ocr_visible,
+    params=OCR_MATCH_PARAMS,
+)
 default_behavior_tree_registry.register_action(
     "click_template",
     _action_click_template,
@@ -589,6 +1010,33 @@ default_behavior_tree_registry.register_action(
         BehaviorTreeParamSpec("relative_x", "float", "Relative X", 0.5),
         BehaviorTreeParamSpec("relative_y", "float", "Relative Y", 0.5),
         BehaviorTreeParamSpec("after_sleep", "float", "After Sleep", 0),
+        BehaviorTreeParamSpec("force_foreground", "bool", "Force Foreground", False),
+        BehaviorTreeParamSpec("foreground_wait", "float", "Foreground Wait", 0.2),
+    ),
+)
+default_behavior_tree_registry.register_action(
+    "click_template_until_gone",
+    _action_click_template_until_gone,
+    params=(
+        *TEMPLATE_PARAMS,
+        BehaviorTreeParamSpec("relative_x", "float", "Relative X", 0.5),
+        BehaviorTreeParamSpec("relative_y", "float", "Relative Y", 0.5),
+        BehaviorTreeParamSpec("after_sleep", "float", "After Sleep", 0),
+        BehaviorTreeParamSpec("gone_time_out", "float", "Gone Timeout", 3),
+        BehaviorTreeParamSpec("gone_settle_time", "float", "Gone Settle Time", 0.2),
+        BehaviorTreeParamSpec("raise_if_still_visible", "bool", "Raise If Still Visible", True),
+        BehaviorTreeParamSpec("force_foreground", "bool", "Force Foreground", False),
+        BehaviorTreeParamSpec("foreground_wait", "float", "Foreground Wait", 0.2),
+    ),
+)
+default_behavior_tree_registry.register_action(
+    "wait_template_gone",
+    _action_wait_template_gone,
+    params=(
+        *TEMPLATE_PARAMS,
+        BehaviorTreeParamSpec("time_out", "float", "Timeout", 10),
+        BehaviorTreeParamSpec("settle_time", "float", "Settle Time", -1),
+        BehaviorTreeParamSpec("raise_if_still_visible", "bool", "Raise If Still Visible", False),
     ),
 )
 default_behavior_tree_registry.register_action(
@@ -599,6 +1047,25 @@ default_behavior_tree_registry.register_action(
         BehaviorTreeParamSpec("y", "float", "Y", 0.5),
         BehaviorTreeParamSpec("after_sleep", "float", "After Sleep", 0),
         BehaviorTreeParamSpec("name", "string", "Name", ""),
+    ),
+)
+OCR_CLICK_PARAMS = (
+    *OCR_MATCH_PARAMS[:-1],
+    BehaviorTreeParamSpec("time_out", "float", "Timeout", 0),
+    BehaviorTreeParamSpec("after_sleep", "float", "After Sleep", 0),
+    OCR_MATCH_PARAMS[-1],
+)
+default_behavior_tree_registry.register_action(
+    "click_ocr",
+    _action_click_ocr,
+    params=OCR_CLICK_PARAMS,
+)
+default_behavior_tree_registry.register_action(
+    "click_level_up_confirm",
+    _action_click_level_up_confirm,
+    params=(
+        BehaviorTreeParamSpec("target_level", "int", "Target Level", 0),
+        *OCR_CLICK_PARAMS[2:],
     ),
 )
 default_behavior_tree_registry.register_action(
@@ -634,6 +1101,8 @@ default_behavior_tree_registry.register_action(
     params=(
         BehaviorTreeParamSpec("source_template", "template", "Source Template", "", True),
         BehaviorTreeParamSpec("target_template", "template", "Target Template", "", True),
+        BehaviorTreeParamSpec("drag_all_targets", "bool", "Drag All Targets", False),
+        BehaviorTreeParamSpec("max_drag_count", "int", "Max Drag Count", 20),
         BehaviorTreeParamSpec("source_relative_x", "float", "Source Relative X", 0.5),
         BehaviorTreeParamSpec("source_relative_y", "float", "Source Relative Y", 0.5),
         BehaviorTreeParamSpec("target_relative_x", "float", "Target Relative X", 0.5),
@@ -641,6 +1110,7 @@ default_behavior_tree_registry.register_action(
         BehaviorTreeParamSpec("threshold", "float", "Threshold", 0),
         BehaviorTreeParamSpec("duration", "float", "Duration", 0.5),
         BehaviorTreeParamSpec("settle_time", "float", "Settle Time", 0),
+        BehaviorTreeParamSpec("target_recheck_sleep", "float", "Target Recheck Sleep", 0),
         BehaviorTreeParamSpec("after_sleep", "float", "After Sleep", 0.2),
     ),
 )
@@ -701,17 +1171,47 @@ def register_behavior_tree_extensions(config: dict | None, registry: BehaviorTre
 class BehaviorTreeRunner:
     COMPOSITE_NODES = {"selector", "sequence"}
     DECORATOR_NODES = {"repeat_until", "retry", "timeout"}
-    LEAF_NODES = {"condition", "action", "wait", "screenshot"}
+    LEAF_NODES = {"condition", "action", "wait", "screenshot", "subtree", "run_behavior_tree", "run_flow_chart", "subflow"}
     SUPPORTED_NODES = behavior_tree_supported_node_types()
 
-    def __init__(self, task: BaseTask, tree: dict, registry: BehaviorTreeRegistry | None = None):
+    def __init__(
+            self,
+            task: BaseTask,
+            tree: dict,
+            registry: BehaviorTreeRegistry | None = None,
+            subtree_resolver=None,
+            flow_chart_resolver=None,
+            blackboard: dict | None = None,
+            tree_stack: list[str] | None = None,
+            current_tree_path: str | None = None,
+            execution_stack: VisualFlowExecutionStack | None = None,
+    ):
         self.task = task
         self.tree = tree
         self.registry = registry or default_behavior_tree_registry
+        self.subtree_resolver = subtree_resolver or getattr(task, "behavior_tree_loader", None)
+        self.flow_chart_resolver = (
+                flow_chart_resolver
+                or getattr(task, "flow_chart_loader", None)
+                or getattr(self.subtree_resolver, "flow_chart_resolver", None)
+        )
+        self.tree_stack = list(tree_stack or [])
+        self.current_tree_path = current_tree_path or getattr(task, "tree_path", None)
+        current_tree_key = self._tree_path_key(self.current_tree_path)
+        if current_tree_key and current_tree_key not in self.tree_stack:
+            self.tree_stack.append(current_tree_key)
+        self.execution_stack = VisualFlowExecutionStack(execution_stack)
+        self.execution_stack.push(VisualFlowExecutionFrame(
+            FLOW_TYPE_BEHAVIOR_TREE,
+            self.current_tree_path or "",
+            tree.get("uid", ""),
+        ))
         self.context = BehaviorTreeContext(
             task=task,
             tree=tree,
-            blackboard=copy.deepcopy(tree.get("blackboard") or {}),
+            blackboard=blackboard if blackboard is not None else copy.deepcopy(tree.get("blackboard") or {}),
+            tree_path=self.current_tree_path,
+            execution_stack=self.execution_stack,
         )
 
     def run(self) -> str:
@@ -741,6 +1241,10 @@ class BehaviorTreeRunner:
                 status = self._call_action("wait", node)
             elif node_type == "screenshot":
                 status = self._call_action("screenshot", node)
+            elif node_type in {"subtree", "run_behavior_tree"}:
+                status = self._subtree(node)
+            elif node_type in {"run_flow_chart", "subflow"}:
+                status = self._flow_chart(node)
             elif node_type == "retry":
                 status = self._retry(node)
             elif node_type == "repeat_until":
@@ -814,6 +1318,103 @@ class BehaviorTreeRunner:
         ok = self.registry.action(name)(self.context, params)
         return BehaviorTreeStatus.SUCCESS if ok is not False else BehaviorTreeStatus.FAILURE
 
+    def _subtree(self, node: dict) -> str:
+        params = node.get("params") or {}
+        subtree_path = params.get("tree_path") or params.get("path")
+        if not subtree_path:
+            raise BehaviorTreeValidationError("subtree node requires params.tree_path")
+        subtree_key = self._tree_path_key(subtree_path)
+        if subtree_key in self.tree_stack:
+            raise BehaviorTreeValidationError(f"Recursive behavior subtree reference: {subtree_path}")
+
+        subtree_task = self._resolve_subtree_task(subtree_path)
+        if subtree_task is None:
+            raise BehaviorTreeValidationError(f"Unknown behavior subtree path: {subtree_path}")
+
+        subtree_data = copy.deepcopy(subtree_task.tree_data)
+        runner = BehaviorTreeRunner(
+            self.task,
+            subtree_data,
+            self.registry,
+            subtree_resolver=self.subtree_resolver,
+            flow_chart_resolver=self.flow_chart_resolver,
+            blackboard=self.context.blackboard,
+            tree_stack=self.tree_stack,
+            current_tree_path=getattr(subtree_task, "tree_path", subtree_path),
+            execution_stack=self.execution_stack,
+        )
+        self.task.info_set("Subtree", getattr(subtree_task, "name", subtree_path))
+        return runner.run()
+
+    def _flow_chart(self, node: dict) -> str:
+        params = node.get("params") or {}
+        flow_path = params.get("flow_path") or params.get("path")
+        if not flow_path:
+            raise BehaviorTreeValidationError("run_flow_chart node requires params.flow_path")
+        flow_key = self._flow_path_key(flow_path)
+        if flow_key in self.tree_stack:
+            raise BehaviorTreeValidationError(f"Recursive flow chart reference: {flow_path}")
+        flow_task = self._resolve_flow_chart_task(flow_path)
+        if flow_task is None:
+            raise BehaviorTreeValidationError(f"Unknown flow chart path: {flow_path}")
+
+        from ok.task.flow_chart import FlowChartRunner
+        runner = FlowChartRunner(
+            self.task,
+            copy.deepcopy(flow_task.flow_data),
+            self.registry,
+            behavior_tree_resolver=self.subtree_resolver,
+            flow_chart_resolver=self.flow_chart_resolver,
+            blackboard=self.context.blackboard,
+            flow_stack=[flow_key],
+            current_flow_path=getattr(flow_task, "flow_path", flow_path),
+            execution_stack=self.execution_stack,
+        )
+        self.task.info_set("Flow Chart", getattr(flow_task, "name", flow_path))
+        return runner.run()
+
+    def _resolve_subtree_task(self, subtree_path: str):
+        resolver = self.subtree_resolver
+        if resolver is None:
+            return None
+        if callable(resolver):
+            return resolver(subtree_path)
+        if hasattr(resolver, "task_by_path"):
+            return resolver.task_by_path(subtree_path)
+        tasks_by_path = getattr(resolver, "tasks_by_path", None)
+        if tasks_by_path:
+            target_path = self._tree_path_key(subtree_path)
+            for task in tasks_by_path.values():
+                if self._tree_path_key(getattr(task, "tree_path", "")) == target_path:
+                    return task
+        return None
+
+    def _resolve_flow_chart_task(self, flow_path: str):
+        resolver = self.flow_chart_resolver
+        if resolver is None:
+            return None
+        if callable(resolver):
+            return resolver(flow_path)
+        if hasattr(resolver, "task_by_path"):
+            return resolver.task_by_path(flow_path)
+        return None
+
+    def _tree_path_key(self, tree_path: str | None) -> str:
+        if not tree_path:
+            return ""
+        resolver = self.subtree_resolver
+        if resolver is not None and hasattr(resolver, "tree_path_key"):
+            return resolver.tree_path_key(tree_path)
+        return os.path.normcase(os.path.normpath(tree_path))
+
+    def _flow_path_key(self, flow_path: str | None) -> str:
+        if not flow_path:
+            return ""
+        resolver = self.flow_chart_resolver
+        if resolver is not None and hasattr(resolver, "flow_path_key"):
+            return resolver.flow_path_key(flow_path)
+        return os.path.normcase(os.path.normpath(flow_path))
+
     def _retry(self, node: dict) -> str:
         params = node.get("params") or {}
         times = max(1, int(params.get("times", params.get("count", 1))))
@@ -883,17 +1484,66 @@ class BehaviorTreeTask(BaseTask):
         self.tree_uid = tree_data.get("uid")
         self.name = tree_data.get("name") or os.path.splitext(os.path.basename(tree_path))[0]
         self.description = tree_data.get("description", "")
-        self.visible = bool(tree_data.get("enabled", True))
+        self.visible = behavior_tree_visible_in_task_list(tree_data)
         self.icon = FluentIcon.CODE
         self.registry = registry or default_behavior_tree_registry
-        self.default_config = {}
+        self.behavior_tree_loader = None
+        self.subtree_config_key_to_uid = {}
+        self.refresh_subtree_task_config()
 
     def load_config(self):
-        safe_uid = str(self.tree_uid or os.path.splitext(os.path.basename(self.tree_path))[0]).replace("-", "_")
-        self.config = Config(f"BehaviorTreeTask_{safe_uid}", self.default_config, validator=self.validate)
+        self.refresh_subtree_task_config()
+        self.config = BehaviorTreeJsonConfig(self)
+
+    def refresh_subtree_task_config(self):
+        self.subtree_config_key_to_uid = {}
+        used_keys = set()
+        defaults = {}
+        descriptions = {}
+        for node in iter_subtree_nodes(self.tree_data):
+            key = self._subtree_config_key(node, used_keys)
+            uid = node.get("uid")
+            if not uid:
+                continue
+            self.subtree_config_key_to_uid[key] = uid
+            defaults[key] = bool(node.get("enabled", True))
+            subtree_path = (node.get("params") or {}).get("tree_path") or (node.get("params") or {}).get("path") or ""
+            descriptions[key] = subtree_path
+        self.default_config = defaults
+        self.config_description = descriptions
+        self.config_type = {}
+
+    def _subtree_config_key(self, node, used_keys):
+        base = node.get("name") or (node.get("params") or {}).get("tree_path") or node.get("uid") or "Subtree"
+        key = str(base)
+        if key in used_keys:
+            key = f"{base} ({node.get('uid')})"
+        used_keys.add(key)
+        return key
+
+    def subtree_node_by_config_key(self, key):
+        uid = self.subtree_config_key_to_uid.get(key)
+        if not uid:
+            return None
+        for node in iter_subtree_nodes(self.tree_data):
+            if node.get("uid") == uid:
+                return node
+        return None
+
+    def write_tree_json(self):
+        if not self.tree_path:
+            return
+        with open(self.tree_path, "w", encoding="utf-8") as f:
+            json.dump(self.tree_data, f, ensure_ascii=False, indent=2)
+            f.write("\n")
 
     def run(self):
-        runner = BehaviorTreeRunner(self, self.tree_data, self.registry)
+        runner = BehaviorTreeRunner(
+            self,
+            self.tree_data,
+            self.registry,
+            current_tree_path=self.tree_path,
+        )
         status = runner.run()
         if status != BehaviorTreeStatus.SUCCESS:
             failure_name = f"{os.path.splitext(os.path.basename(self.tree_path))[0]}_failed"
@@ -908,8 +1558,50 @@ class BehaviorTreeTask(BaseTask):
             raise RuntimeError(f"Behavior tree failed: {status}")
         return True
 
+    def run_from_config_button(self):
+        from ok import og
+        og.app.start_controller.start(self)
 
-class BehaviorTreeLoader:
+
+class BehaviorTreeJsonConfig(dict):
+    def __init__(self, task: BehaviorTreeTask):
+        self.task = task
+        self.config_file = task.tree_path
+        super().__init__(self._current_values())
+        self.default = dict(task.default_config)
+
+    def _current_values(self):
+        values = {}
+        for key in self.task.default_config:
+            node = self.task.subtree_node_by_config_key(key)
+            values[key] = bool(node.get("enabled", True)) if node else self.task.default_config[key]
+        return values
+
+    def has_user_config(self):
+        return bool(self.task.default_config)
+
+    def get_default(self, key):
+        return self.default.get(key)
+
+    def reset_to_default(self):
+        for key, value in self.default.items():
+            self[key] = value
+
+    def save_file(self):
+        self.task.write_tree_json()
+
+    def __setitem__(self, key, value):
+        bool_value = bool(value)
+        node = self.task.subtree_node_by_config_key(key)
+        if node is not None:
+            node["enabled"] = bool_value
+            self.task.write_tree_json()
+        super().__setitem__(key, bool_value)
+
+
+class BehaviorTreeLoader(VisualFlowJsonLoader):
+    folder_attr = "tree_folder"
+
     def __init__(
             self,
             task_executor,
@@ -918,95 +1610,54 @@ class BehaviorTreeLoader:
             tree_folder: str | None = None,
             registry: BehaviorTreeRegistry | None = None,
     ):
-        self.task_executor = task_executor
-        self.app = app
-        self.scene = scene
-        self.tree_folder = tree_folder or os.path.join(os.getcwd(), "ok_tasks", "trees")
+        super().__init__(
+            task_executor,
+            app,
+            scene,
+            folder=tree_folder or os.path.join(os.getcwd(), "ok_tasks", "trees"),
+        )
         self.registry = registry or default_behavior_tree_registry
-        self.tasks_by_path: dict[str, BehaviorTreeTask] = {}
-        self.errors: dict[str, str] = {}
-
-    def refresh(self, emit=True) -> list[BehaviorTreeTask]:
-        os.makedirs(self.tree_folder, exist_ok=True)
-        discovered_paths = {
-            os.path.normpath(os.path.join(self.tree_folder, name))
-            for name in os.listdir(self.tree_folder)
-            if name.lower().endswith(".json")
-        }
-
-        for path in list(self.tasks_by_path):
-            if path not in discovered_paths:
-                self.unload(path, emit=False)
-
-        loaded = []
-        for path in sorted(discovered_paths):
-            task = self.load(path, emit=False)
-            if task:
-                loaded.append(task)
-
-        if emit:
-            communicate.task_list_updated.emit()
-        return loaded
 
     def load(self, path: str, emit=True) -> BehaviorTreeTask | None:
-        norm_path = os.path.normpath(path)
+        norm_path = self.normalize_path(path)
         try:
-            with open(norm_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+            data = self.read_json(norm_path)
             if ensure_tree_uid(data, repair_duplicates=False):
                 self._write_tree(norm_path, data)
             validate_behavior_tree(data, self.registry)
 
             old_task = self.tasks_by_path.get(norm_path)
             if old_task:
-                if old_task.tree_uid != data.get("uid"):
-                    self.unload(norm_path, emit=False)
-                    old_task = None
-            if old_task:
                 old_task.tree_data = data
                 old_task.tree_uid = data.get("uid")
                 old_task.name = data.get("name") or old_task.name
                 old_task.description = data.get("description", "")
-                old_task.visible = bool(data.get("enabled", True))
-                communicate.task.emit(old_task)
-                self.errors.pop(norm_path, None)
-                return old_task
+                old_task.visible = behavior_tree_visible_in_task_list(data)
+                old_task.behavior_tree_loader = self
+                old_task.refresh_subtree_task_config()
+                old_task.config = BehaviorTreeJsonConfig(old_task)
+                return self.accept_task(norm_path, old_task)
 
             task = BehaviorTreeTask(norm_path, data, self.registry, executor=self.task_executor, app=self.app)
+            task.behavior_tree_loader = self
             task.is_behavior_tree = True
             task.after_init(executor=self.task_executor, scene=self.scene)
             task.post_init()
-            self.task_executor.onetime_tasks.append(task)
-            self.tasks_by_path[norm_path] = task
-            self.errors.pop(norm_path, None)
-            communicate.task.emit(task)
-            if emit:
-                communicate.task_list_updated.emit()
-            return task
+            return self.register_task(norm_path, task, emit=emit)
         except Exception as e:
-            if norm_path in self.tasks_by_path:
-                self.unload(norm_path, emit=False)
-                if emit:
-                    communicate.task_list_updated.emit()
+            self.unload_failed_task(norm_path, emit=emit)
             self.errors[norm_path] = str(e)
             logger.error(f"Error loading behavior tree {norm_path}: {e}")
             return None
 
-    def unload(self, path: str, emit=True):
-        norm_path = os.path.normpath(path)
-        task = self.tasks_by_path.pop(norm_path, None)
-        if not task:
-            return
-        task.disable()
-        if task in self.task_executor.onetime_tasks:
-            self.task_executor.onetime_tasks.remove(task)
-        if emit:
-            communicate.task_list_updated.emit()
+    def task_by_path(self, tree_path: str) -> BehaviorTreeTask | None:
+        return super().task_by_path(tree_path)
+
+    def tree_path_key(self, tree_path: str) -> str:
+        return self.path_key(tree_path)
 
     def _write_tree(self, path: str, data: dict):
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.write("\n")
+        self.write_json(path, data)
 
 
 def ensure_tree_uid(data: dict, repair_duplicates=True):
@@ -1071,6 +1722,10 @@ def validate_behavior_tree(data: dict, registry: BehaviorTreeRegistry | None = N
             registry.condition(params.get("condition") or params.get("name"))
         if node_type == "action":
             registry.action(params.get("action") or params.get("name"))
+        if node_type in {"subtree", "run_behavior_tree"} and not (params.get("tree_path") or params.get("path")):
+            raise BehaviorTreeValidationError(f"{node_type} node requires params.tree_path")
+        if node_type in {"run_flow_chart", "subflow"} and not (params.get("flow_path") or params.get("path")):
+            raise BehaviorTreeValidationError(f"{node_type} node requires params.flow_path")
         for child in children:
             validate_node(child)
 
@@ -1080,9 +1735,11 @@ def validate_behavior_tree(data: dict, registry: BehaviorTreeRegistry | None = N
 def create_default_behavior_tree(name="新行为树任务") -> dict:
     return {
         "schemaVersion": 1,
+        VISUAL_FLOW_TYPE_KEY: FLOW_TYPE_BEHAVIOR_TREE,
         "uid": str(uuid.uuid4()),
         "name": name,
         "description": "",
+        VISIBLE_IN_TASK_LIST_KEY: True,
         "root": {
             "uid": str(uuid.uuid4()),
             "type": "sequence",

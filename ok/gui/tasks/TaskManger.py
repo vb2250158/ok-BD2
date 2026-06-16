@@ -11,6 +11,7 @@ from PySide6.QtCore import QFileSystemWatcher
 
 from ok import og
 from ok.task.behavior_tree import BehaviorTreeLoader, default_behavior_tree_registry, register_behavior_tree_extensions
+from ok.task.flow_chart import FlowChartLoader
 from ok.task.task import BaseTask, TriggerTask
 from ok.util.clazz import init_class_by_name
 from ok.util.logger import Logger
@@ -50,6 +51,19 @@ class TaskManager:
             tree_folder=behavior_tree_config.get('tree_folder') if behavior_tree_config else None,
             registry=behavior_tree_registry,
         )
+        flow_chart_config = self.app.config.get('flow_chart', {}) if hasattr(self.app, 'config') else {}
+        flow_folder = flow_chart_config.get('flow_folder') if flow_chart_config else None
+        if not flow_folder:
+            flow_folder = os.path.abspath(os.path.join(self.behavior_tree_loader.tree_folder, "..", "flows"))
+        self.flow_chart_loader = FlowChartLoader(
+            self.task_executor,
+            self.app,
+            self.scene,
+            flow_folder=flow_folder,
+            registry=behavior_tree_registry,
+            behavior_tree_resolver=self.behavior_tree_loader,
+        )
+        self.behavior_tree_loader.flow_chart_resolver = self.flow_chart_loader
         if behavior_tree_extension_error:
             self.behavior_tree_loader.errors["registry"] = behavior_tree_extension_error
         self.task_executor.trigger_tasks = self.init_tasks(trigger_tasks)
@@ -61,6 +75,7 @@ class TaskManager:
         self.load_user_tasks()
         self.load_imported_tasks()
         self.refresh_behavior_tree_tasks(emit=False)
+        self.refresh_flow_chart_tasks(emit=False)
         if (self.debug or self.custom_tasks_enabled) and not getattr(app, 'headless', False):
             self._init_debug_file_watcher()
 
@@ -124,6 +139,9 @@ class TaskManager:
 
     def refresh_behavior_tree_tasks(self, emit=True):
         return self.behavior_tree_loader.refresh(emit=emit)
+
+    def refresh_flow_chart_tasks(self, emit=True):
+        return self.flow_chart_loader.refresh(emit=emit)
 
     def unload_task(self, task):
         python_file, _ = self.task_map.get(task, (None, None))

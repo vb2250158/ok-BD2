@@ -119,38 +119,41 @@ class MainWindow(FluentWindow):
                 self.first_task_tab = self.trigger_tab
             self.addSubInterface(self.trigger_tab, FluentIcon.STOP_WATCH, self.tr('Triggers'))
 
-        if visible_onetime_tasks:
-            from ok.gui.tasks.OneTimeTaskTab import OneTimeTaskTab
-            from collections import defaultdict
+        from ok.gui.tasks.OneTimeTaskTab import OneTimeTaskTab
+        from collections import defaultdict
 
-            groups = defaultdict(list)
-            standalone_tasks = []
-            for task in visible_onetime_tasks:
-                if task.group_name:
-                    if task.group_name not in [imp['script_name'] for imp in og.task_manager.imported_scripts.values()]:
-                        groups[task.group_name].append(task)
-                else:
-                    standalone_tasks.append(task)
+        groups = defaultdict(list)
+        standalone_tasks = []
+        for task in visible_onetime_tasks:
+            if task.group_name:
+                if task.group_name not in [imp['script_name'] for imp in og.task_manager.imported_scripts.values()]:
+                    groups[task.group_name].append(task)
+            else:
+                standalone_tasks.append(task)
 
-            if standalone_tasks:
-                self.onetime_tab = OneTimeTaskTab(is_standalone=True)
-                if self.first_task_tab is None:
-                    self.first_task_tab = self.onetime_tab
-                logger.debug(f"add default onetime_tab len {len(standalone_tasks)}")
-                self.addSubInterface(self.onetime_tab, FluentIcon.BOOK_SHELF, self.tr('Tasks'))
+        self.onetime_tab = OneTimeTaskTab(is_standalone=True)
+        if self.first_task_tab is None:
+            self.first_task_tab = self.onetime_tab
+        logger.debug(f"add default onetime_tab len {len(standalone_tasks)}")
+        self.addSubInterface(self.onetime_tab, FluentIcon.BOOK_SHELF, self.tr('Tasks'))
 
-            for group_name, tasks_in_group in groups.items():
-                group_tab = OneTimeTaskTab(is_standalone=False, group_name=group_name)
-                group_icon = tasks_in_group[0].group_icon
-                if self.first_task_tab is None:
-                    self.first_task_tab = group_tab
-                logger.debug(f"add grouped_task_tabs {group_name} len {len(tasks_in_group)}")
-                self.addSubInterface(group_tab, group_icon, self.app.tr(group_name))
-                self.grouped_task_tabs.append(group_tab)
+        for group_name, tasks_in_group in groups.items():
+            group_tab = OneTimeTaskTab(is_standalone=False, group_name=group_name)
+            group_icon = tasks_in_group[0].group_icon
+            if self.first_task_tab is None:
+                self.first_task_tab = group_tab
+            logger.debug(f"add grouped_task_tabs {group_name} len {len(tasks_in_group)}")
+            self.addSubInterface(group_tab, group_icon, self.app.tr(group_name))
+            self.grouped_task_tabs.append(group_tab)
 
-        from ok.gui.tasks.BehaviorTreeTab import BehaviorTreeTab
-        self.behavior_tree_tab = BehaviorTreeTab()
-        self.addSubInterface(self.behavior_tree_tab, FluentIcon.CODE, self.tr('Behavior Trees'))
+        from ok.gui.visual_flow.visual_flow_tab import VisualFlowTab
+        self.visual_flow_tab = VisualFlowTab()
+        self.behavior_tree_tab = self.visual_flow_tab.behavior_tree_tab
+        self.addSubInterface(self.visual_flow_tab, FluentIcon.CODE, self.tr('可视化流程'))
+
+        from ok.gui.tasks.VideoTemplateTab import VideoTemplateTab
+        self.video_template_tab = VideoTemplateTab(config=config)
+        self.addSubInterface(self.video_template_tab, FluentIcon.CAMERA, self.tr('录屏模板'))
 
         # Add custom tabs that should appear after built-in task tabs
         for tab_obj in after_custom_tabs:
