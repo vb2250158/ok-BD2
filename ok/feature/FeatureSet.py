@@ -15,6 +15,7 @@ from PIL.PngImagePlugin import PngInfo
 
 from ok.feature.Box import Box, sort_boxes
 from ok.feature.Feature import Feature
+from ok.feature.VisualRuleTemplate import build_visual_rule_templates
 from ok.gui.Communicate import communicate
 from ok.util.file import get_path_relative_to_exe
 from ok.util.logger import Logger
@@ -75,11 +76,13 @@ class FeatureSet:
         self.debug = debug
         self.feature_dict = {}
         self.box_dict = {}
+        self.visual_rule_dict = {}
         self.load_success = False
         self.feature_processor = feature_processor
         self.hcenter_features = hcenter_features if hcenter_features is not None else []
         self.vcenter_features = vcenter_features if vcenter_features is not None else []
         self._processed_images = set()
+        self._visual_rule_source_fingerprint = None
 
         logger.debug(f'Loading features from {self.coco_json}')
 
@@ -94,7 +97,7 @@ class FeatureSet:
 
     def feature_exists(self, feature_name: str) -> bool:
         self.ensure_feature(feature_name)
-        return feature_name in self.feature_dict
+        return feature_name in self.feature_dict or feature_name in self.visual_rule_dict
 
     def empty(self) -> bool:
         return len(self.feature_dict) == 0 and len(self.box_dict) == 0
@@ -108,7 +111,9 @@ class FeatureSet:
                 self.height = height
                 self.feature_dict = {}
                 self.box_dict = {}
+                self.visual_rule_dict = {}
                 self._processed_images = set()
+                self._visual_rule_source_fingerprint = None
                 self.load_success = os.path.exists(self.coco_json)
         return self.load_success
 
@@ -134,7 +139,9 @@ class FeatureSet:
         if target_feature is None:
             self.feature_dict = {}
             self.box_dict = {}
+            self.visual_rule_dict = {}
             self._processed_images = set()
+            self._visual_rule_source_fingerprint = None
         features, boxes, compressed, self.load_success, image_keys = read_from_json(self.coco_json, self.width,
                                                                                    self.height,
                                                                                    self.hcenter_features,
@@ -176,19 +183,99 @@ class FeatureSet:
                             logger.info(f'Merged {len(imp_features)} namespaced features from import {entry}')
                     except Exception as e:
                         logger.error(f'Failed to merge import features from {entry}: {e}')
+        if target_feature is None:
+            self._rebuild_visual_rules()
+            self._visual_rule_source_fingerprint = self._current_visual_rule_source_fingerprint()
         return self.load_success
 
+    def _rebuild_visual_rules(self):
+        self.visual_rule_dict = build_visual_rule_templates(self.feature_dict, self.box_dict)
+        for rule_name, rule in self.visual_rule_dict.items():
+            if rule_name in self.feature_dict:
+                logger.warning(
+                    f'Visual rule template name conflict: {rule_name}. '
+                    f'Normal template has priority; visual rule samples: {rule.sample_names}'
+                )
+
+    def template_names(self):
+        self._refresh_if_visual_rule_sources_changed()
+        if not self.feature_dict and not self.visual_rule_dict:
+            self.process_data()
+        names = set(self.feature_dict.keys())
+        names.update(self.visual_rule_dict.keys())
+        return sorted(names)
+
     def ensure_feature(self, feature_name):
-        if feature_name is None or feature_name in self.feature_dict:
+        self._refresh_if_visual_rule_sources_changed()
+        if feature_name is None or feature_name in self.feature_dict or feature_name in self.visual_rule_dict:
             return
         with self.lock:
-            if feature_name not in self.feature_dict:
+            if feature_name not in self.feature_dict and feature_name not in self.visual_rule_dict:
                 self.process_data(feature_name)
+            if feature_name not in self.feature_dict and feature_name not in self.visual_rule_dict:
+                self.process_data()
+
+    def _refresh_if_visual_rule_sources_changed(self):
+        if self._visual_rule_source_fingerprint is None:
+            return
+        current_fingerprint = self._current_visual_rule_source_fingerprint()
+        if current_fingerprint != self._visual_rule_source_fingerprint:
+            logger.info("Visual rule template sources changed; rebuilding FeatureSet data")
+            self.process_data()
+
+    def _current_visual_rule_source_fingerprint(self):
+        fingerprint = []
+        for coco_json in self._visual_rule_coco_sources():
+            fingerprint.append(("coco", os.path.abspath(coco_json), self._file_fingerprint(coco_json)))
+            try:
+                data = load_json(coco_json)
+            except Exception as exc:
+                fingerprint.append(("coco_error", os.path.abspath(coco_json), str(exc)))
+                continue
+            coco_folder = os.path.dirname(coco_json)
+            for category in data.get("categories", []):
+                fingerprint.append(("category", category.get("id"), category.get("name")))
+            for annotation in data.get("annotations", []):
+                fingerprint.append((
+                    "annotation",
+                    annotation.get("id"),
+                    annotation.get("image_id"),
+                    annotation.get("category_id"),
+                    tuple(annotation.get("bbox") or []),
+                ))
+            for image_info in data.get("images", []):
+                file_name = image_info.get("file_name") or ""
+                image_path = file_name if os.path.isabs(file_name) else os.path.join(coco_folder, file_name)
+                fingerprint.append(("image", os.path.abspath(image_path), self._file_fingerprint(image_path)))
+        return tuple(fingerprint)
+
+    def _visual_rule_coco_sources(self):
+        sources = []
+        for path in [self.coco_json, os.path.join('ok_tasks', 'assets', 'coco_annotations.json')]:
+            source_paths = [os.path.abspath(item) for item in sources]
+            if path and os.path.exists(path) and os.path.abspath(path) not in source_paths:
+                sources.append(path)
+        ok_import_dir = os.path.join(os.getcwd(), 'ok_import')
+        if os.path.exists(ok_import_dir):
+            for entry in sorted(os.listdir(ok_import_dir)):
+                import_coco = os.path.join(ok_import_dir, entry, 'assets', 'coco_annotations.json')
+                if os.path.exists(import_coco):
+                    sources.append(import_coco)
+        return sources
+
+    @staticmethod
+    def _file_fingerprint(path):
+        try:
+            stat = os.stat(path)
+            return stat.st_mtime_ns, stat.st_size
+        except OSError:
+            return None
 
     def get_box_by_name(self, mat, category_name):
         self.check_size(mat)
         self.ensure_feature(category_name)
-        return self.box_dict.get(category_name)
+        rule = self.visual_rule_dict.get(category_name)
+        return self.box_dict.get(category_name) or (rule.box if rule else None)
 
     def save_images(self, target_folder: str):
         os.makedirs(target_folder, exist_ok=True)
@@ -202,7 +289,8 @@ class FeatureSet:
     def get_feature_by_name(self, mat, name):
         self.check_size(mat)
         self.ensure_feature(name)
-        return self.feature_dict.get(name)
+        rule = self.visual_rule_dict.get(name)
+        return self.feature_dict.get(name) or (rule.feature if rule else None)
 
     def find_one_feature(self, mat: np.ndarray, category_name, horizontal_variance: float = 0,
                          vertical_variance: float = 0, threshold: float = 0, use_gray_scale: bool = False, x=-1, y=-1,
@@ -222,10 +310,11 @@ class FeatureSet:
             vertical_variance = self.default_vertical_variance
         if template is None:
             self.ensure_feature(category_name)
-        if template is None and category_name not in self.feature_dict:
+        if template is None and category_name not in self.feature_dict and category_name not in self.visual_rule_dict:
             raise ValueError(f"FeatureSet: {category_name} not found in featureDict")
         if template is None:
-            feature = self.feature_dict[category_name]
+            rule = self.visual_rule_dict.get(category_name)
+            feature = self.feature_dict.get(category_name) or (rule.feature if rule else None)
             template = feature.mat
         else:
             feature = None

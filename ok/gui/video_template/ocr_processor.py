@@ -118,7 +118,34 @@ def build_operation_frame_specs(events, duration):
                 frame_spec(event_id, "drag_release_before", "drag", end - 0.08, duration, points),
                 frame_spec(event_id, "drag_after", "drag", end + 0.20, duration, points),
             ])
+            for index, path_point in enumerate(sample_drag_path_points(event.get("path") or []), start=1):
+                path_points = points + [{
+                    "x": path_point.get("x"),
+                    "y": path_point.get("y"),
+                    "role": "drag_path",
+                }]
+                specs.append(frame_spec(
+                    event_id,
+                    f"drag_path_{index}",
+                    "drag",
+                    path_point.get("time", start),
+                    duration,
+                    path_points,
+                ))
     return specs
+
+
+def sample_drag_path_points(path, max_points=4):
+    if len(path) <= 2:
+        return []
+    middle_points = path[1:-1]
+    if len(middle_points) <= max_points:
+        return middle_points
+    result = []
+    for index in range(max_points):
+        source_index = round(index * (len(middle_points) - 1) / max(1, max_points - 1))
+        result.append(middle_points[source_index])
+    return result
 
 
 def frame_spec(event_id, stage, kind, seconds, duration, points):

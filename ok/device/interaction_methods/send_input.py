@@ -45,6 +45,7 @@ class SendInputInteraction(BaseInteraction):
         super().__init__(capture)
         self.hwnd_window = hwnd_window
         self.user32 = ctypes.windll.user32
+        self.kernel32 = ctypes.windll.kernel32
         self.check_clickable = True
 
     def clickable(self):
@@ -121,7 +122,7 @@ class SendInputInteraction(BaseInteraction):
                 )
 
                 foreground = win32gui.GetForegroundWindow()
-                current_thread = self.user32.GetCurrentThreadId()
+                current_thread = self.kernel32.GetCurrentThreadId()
                 foreground_thread = win32process.GetWindowThreadProcessId(foreground)[0] if foreground else 0
                 target_thread = win32process.GetWindowThreadProcessId(hwnd)[0]
                 attached_foreground = False

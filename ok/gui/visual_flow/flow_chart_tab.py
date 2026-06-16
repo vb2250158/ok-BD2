@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import BodyLabel, MessageBox
 
 from ok import og
+from ok.feature.VisualRuleTemplate import template_names_with_visual_rules
 from ok.gui.Communicate import communicate
 from ok.gui.visual_flow.flow_chart_view import FlowChartView
 from ok.gui.visual_flow.flow_data import FlowChartFlowData
@@ -150,14 +151,18 @@ class FlowChartTab(VisualFlowEditorTab):
         names = set()
         feature_set = getattr(getattr(og, "executor", None), "feature_set", None)
         if feature_set is not None:
-            names.update(getattr(feature_set, "feature_dict", {}).keys())
+            if hasattr(feature_set, "template_names"):
+                names.update(feature_set.template_names())
+            else:
+                names.update(getattr(feature_set, "feature_dict", {}).keys())
         try:
             from ok.gui.tasks.TemplateTab import load_coco
-            names.update({
+            coco_names = {
                 category.get("name")
                 for category in load_coco().get("categories", [])
                 if category.get("name")
-            })
+            }
+            names.update(template_names_with_visual_rules(coco_names))
         except Exception as exc:
             logger.error(f"Failed to load flow chart template choices: {exc}")
         for coco_path in self.template_coco_paths():
@@ -176,11 +181,12 @@ class FlowChartTab(VisualFlowEditorTab):
         except Exception as exc:
             logger.error(f"Failed to load template names from {path}: {exc}")
             return []
-        return [
+        category_names = [
             category.get("name")
             for category in data.get("categories", [])
             if category.get("name")
         ]
+        return template_names_with_visual_rules(category_names)
 
     def template_coco_paths(self):
         paths = []

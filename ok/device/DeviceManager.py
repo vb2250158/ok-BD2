@@ -16,7 +16,7 @@ from ok.util.config import Config
 from ok.util.file import delete_if_exists
 from ok.util.handler import Handler
 from ok.util.logger import Logger
-from ok.util.process import kill_exe
+from ok.util.process import is_admin, kill_exe
 from ok.util.window import windows_graphics_available, find_hwnd
 
 logger = Logger.get_logger(__name__)
@@ -642,6 +642,7 @@ class DeviceManager:
                 logger.warning(f"UnityGameViewInput requires a connected PangHu MCP endpoint; fallback to {fallback}")
                 self.config['interaction'] = fallback
                 self.apply_windows_interaction(fallback)
+            self.fallback_unavailable_windows_interaction()
             title = self.windows_capture_config.get('title')
             exe = self.windows_capture_config.get('exe')
             if not exe and not title and preferred.get('real_hwnd'):
@@ -717,6 +718,28 @@ class DeviceManager:
             if name != 'UnityGameViewInput':
                 return method
         return 'Pynput'
+
+    def fallback_unavailable_windows_interaction(self):
+        if self.win_interaction_class is not PynputInteraction or is_admin():
+            return
+        fallback = self.first_supported_non_admin_interaction()
+        logger.warning(f"PynputInteraction requires administrator privileges; fallback to {fallback}")
+        self.config['interaction'] = self.interaction_name(fallback)
+        self.apply_windows_interaction(fallback)
+
+    def first_supported_non_admin_interaction(self):
+        methods = (self.windows_capture_config or {}).get('interaction', [])
+        if isinstance(methods, str) or isinstance(methods, type):
+            methods = [methods]
+        preferred_names = {"PostMessage", "ForegroundPostMessage"}
+        for method in methods:
+            if self.interaction_name(method) in preferred_names:
+                return method
+        return 'PostMessage'
+
+    @staticmethod
+    def interaction_name(interaction):
+        return interaction.__name__ if isinstance(interaction, type) else str(interaction)
 
     def apply_windows_interaction(self, interaction):
         if isinstance(interaction, type):

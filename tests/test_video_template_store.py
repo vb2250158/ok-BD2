@@ -23,6 +23,12 @@ def test_build_operation_frame_specs_captures_click_and_drag_targets():
             "from_y": 0.1,
             "to_x": 0.8,
             "to_y": 0.7,
+            "path": [
+                {"time": 2.0, "x": 0.1, "y": 0.1},
+                {"time": 2.3, "x": 0.3, "y": 0.4},
+                {"time": 2.6, "x": 0.5, "y": 0.6},
+                {"time": 3.0, "x": 0.8, "y": 0.7},
+            ],
         },
     ]
 
@@ -36,10 +42,14 @@ def test_build_operation_frame_specs_captures_click_and_drag_targets():
         "drag_mid",
         "drag_release_before",
         "drag_after",
+        "drag_path_1",
+        "drag_path_2",
     ]
     drag_release = specs[4]
     assert drag_release["operation_points"][1]["role"] == "drag_target"
     assert drag_release["operation_points"][1]["x"] == 0.8
+    assert specs[6]["operation_points"][2]["role"] == "drag_path"
+    assert specs[7]["time"] == 2.6
 
 
 def test_package_status_and_export_only_confirmed_material(tmp_path):

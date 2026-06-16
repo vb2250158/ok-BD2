@@ -30,6 +30,7 @@ from ok.gui.visual_flow.template_preview import add_template_preview_items
 from ok.gui.visual_flow.visual_flow_editor_tab import VisualFlowEditorTab
 from ok.gui.visual_flow.visual_flow_property_panel import localize_choice_items
 from ok.gui.visual_flow.visual_flow_property_panel import VisualFlowPropertyPanel
+from ok.feature.VisualRuleTemplate import template_names_with_visual_rules
 from ok.task.behavior_tree import (
     VISIBLE_IN_TASK_LIST_KEY,
     behavior_tree_node_type_spec,
@@ -603,13 +604,17 @@ class BehaviorTreeTab(VisualFlowEditorTab):
             names = set()
             feature_set = getattr(og.executor, "feature_set", None)
             if feature_set is not None:
-                names.update(getattr(feature_set, "feature_dict", {}).keys())
+                if hasattr(feature_set, "template_names"):
+                    names.update(feature_set.template_names())
+                else:
+                    names.update(getattr(feature_set, "feature_dict", {}).keys())
             coco = load_coco()
-            names.update({
+            coco_names = {
                 category.get("name")
                 for category in coco.get("categories", [])
                 if category.get("name")
-            })
+            }
+            names.update(template_names_with_visual_rules(coco_names))
             self.property_scroll.set_template_choices(sorted(names))
         except Exception as e:
             logger.error(f"Failed to load behavior tree template list: {e}")

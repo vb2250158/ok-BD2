@@ -1,9 +1,10 @@
 import json
 import os
+import time
 
 import cv2
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap
+from PySide6.QtCore import QObject, QPoint, QRunnable, QRect, QThreadPool, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QImage, QIntValidator, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -26,9 +27,9 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import (
     BodyLabel,
     CheckBox,
-    DoubleSpinBox,
     FluentIcon,
     LineEdit,
+    MessageBox,
     PrimaryPushButton,
     PushButton,
     SearchLineEdit,
@@ -68,6 +69,33 @@ def frame_to_pixmap(frame):
 def format_seconds(seconds):
     seconds = int(seconds or 0)
     return f"{seconds // 60:02d}:{seconds % 60:02d}"
+
+
+def draw_outlined_text(painter, x, y, text):
+    painter.save()
+    font = painter.font()
+    if font.pointSize() > 0:
+        font.setPointSize(font.pointSize() * 2)
+    elif font.pixelSize() > 0:
+        font.setPixelSize(font.pixelSize() * 2)
+    painter.setFont(font)
+    outline = QColor(0, 0, 0, 220)
+    fill = QColor(0, 220, 255)
+    painter.setPen(QPen(outline, 4))
+    for dx, dy in [(-2, 0), (2, 0), (0, -2), (0, 2), (-2, -2), (2, 2), (-2, 2), (2, -2)]:
+        painter.drawText(x + dx, y + dy, text)
+    painter.setPen(QPen(fill, 1))
+    painter.drawText(x, y, text)
+    painter.restore()
+
+
+def draw_outlined_rect(painter, x, y, width, height, color, inner_width=2):
+    painter.save()
+    painter.setPen(QPen(QColor(0, 0, 0, 230), inner_width + 4))
+    painter.drawRect(int(x), int(y), int(width), int(height))
+    painter.setPen(QPen(color, inner_width))
+    painter.drawRect(int(x), int(y), int(width), int(height))
+    painter.restore()
 
 
 class TimelineWidget(QWidget):
@@ -203,6 +231,160 @@ class OcrWorker(QRunnable):
             self.signals.failed.emit(str(e))
 
 
+class PreviewMatchSignals(QObject):
+    finished = Signal(int, list)
+    failed = Signal(int, str)
+
+
+class PreviewMatchWorker(QRunnable):
+    def __init__(self, seq, feature_set, frame, selected_names=None, target_height=0, max_names=40):
+        super().__init__()
+        self.seq = seq
+        self.feature_set = feature_set
+        self.frame = frame
+        self.selected_names = selected_names
+        self.target_height = target_height
+        self.max_names = max_names
+        self.signals = PreviewMatchSignals()
+
+    def run(self):
+        try:
+            names = self.selected_names
+            if names is None:
+                if hasattr(self.feature_set, "template_names"):
+                    names = list(self.feature_set.template_names())
+                else:
+                    names = list(getattr(self.feature_set, "feature_dict", {}).keys())
+                if not names:
+                    self.feature_set.process_data()
+                    if hasattr(self.feature_set, "template_names"):
+                        names = list(self.feature_set.template_names())
+                    else:
+                        names = list(getattr(self.feature_set, "feature_dict", {}).keys())
+            names = [name for name in names if name][:self.max_names]
+            if not names:
+                self.signals.finished.emit(self.seq, [])
+                return
+            boxes = self.feature_set.find_feature(
+                self.frame,
+                names,
+                limit=1,
+                target_height=self.target_height,
+            )
+            self.signals.finished.emit(self.seq, boxes or [])
+        except Exception as e:
+            logger.debug(f"template preview matching failed: {e}")
+            self.signals.failed.emit(self.seq, str(e))
+
+
+class AnnotationVideoLabel(QLabel):
+    annotation_created = Signal(dict)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.source_pixmap = QPixmap()
+        self.ocr_boxes = []
+        self.annotation_boxes = []
+        self.drag_start = None
+        self.drag_current = None
+        self.setAlignment(Qt.AlignCenter)
+        self.setMouseTracking(True)
+
+    def set_frame_pixmap(self, pixmap, ocr_boxes=None, annotation_boxes=None):
+        self.source_pixmap = QPixmap(pixmap)
+        self.ocr_boxes = list(ocr_boxes or [])
+        self.annotation_boxes = list(annotation_boxes or [])
+        self.refresh_display()
+
+    def set_annotation_boxes(self, annotation_boxes):
+        self.annotation_boxes = list(annotation_boxes or [])
+        self.refresh_display()
+
+    def refresh_display(self):
+        if self.source_pixmap.isNull():
+            self.clear()
+            return
+        pixmap = QPixmap(self.source_pixmap)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(QColor(220, 45, 45), 2))
+        for box in self.ocr_boxes:
+            self._draw_bbox(painter, box.get("bbox") or [], QColor(255, 80, 80), 2)
+        for box in self.annotation_boxes:
+            self._draw_bbox(painter, box.get("bbox") or [], QColor(50, 220, 120), 3)
+            self._draw_label(painter, box.get("label"), box.get("bbox") or [])
+        if self.drag_start is not None and self.drag_current is not None:
+            painter.setPen(QPen(QColor(30, 160, 90), 2, Qt.DashLine))
+            painter.drawRect(QRect(self.drag_start, self.drag_current).normalized())
+        painter.end()
+        self.setPixmap(pixmap.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.refresh_display()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and not self.source_pixmap.isNull():
+            point = self.widget_to_image_point(event.position().toPoint())
+            if point is not None:
+                self.drag_start = point
+                self.drag_current = point
+                self.refresh_display()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.drag_start is not None:
+            point = self.widget_to_image_point(event.position().toPoint())
+            if point is not None:
+                self.drag_current = point
+                self.refresh_display()
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.drag_start is not None:
+            end = self.widget_to_image_point(event.position().toPoint())
+            start = self.drag_start
+            self.drag_start = None
+            self.drag_current = None
+            if end is not None:
+                rect = QRect(start, end).normalized()
+                if rect.width() >= 4 and rect.height() >= 4:
+                    self.annotation_created.emit({
+                        "bbox": [rect.x(), rect.y(), rect.width(), rect.height()],
+                    })
+            self.refresh_display()
+        super().mouseReleaseEvent(event)
+
+    def widget_to_image_point(self, point):
+        if self.source_pixmap.isNull():
+            return None
+        image_size = self.source_pixmap.size()
+        scaled = image_size.scaled(self.size(), Qt.KeepAspectRatio)
+        offset_x = (self.width() - scaled.width()) / 2
+        offset_y = (self.height() - scaled.height()) / 2
+        if not (offset_x <= point.x() <= offset_x + scaled.width()):
+            return None
+        if not (offset_y <= point.y() <= offset_y + scaled.height()):
+            return None
+        x = round((point.x() - offset_x) * image_size.width() / max(1, scaled.width()))
+        y = round((point.y() - offset_y) * image_size.height() / max(1, scaled.height()))
+        return QPoint(
+            max(0, min(image_size.width() - 1, x)),
+            max(0, min(image_size.height() - 1, y)),
+        )
+
+    @staticmethod
+    def _draw_bbox(painter, bbox, color, width):
+        if len(bbox) == 4:
+            draw_outlined_rect(painter, bbox[0], bbox[1], bbox[2], bbox[3], color, width)
+
+    @staticmethod
+    def _draw_label(painter, text, bbox):
+        if not text or len(bbox) != 4:
+            return
+        draw_outlined_text(painter, int(bbox[0]), max(14, int(bbox[1]) - 5), str(text))
+
+
 class RecordVideoTemplatePage(QWidget):
     package_created = Signal()
 
@@ -210,12 +392,16 @@ class RecordVideoTemplatePage(QWidget):
         super().__init__(parent)
         self.store = store
         self.recorder = VideoTemplateRecorder(store=store)
+        self.preview_match_boxes = []
+        self.preview_match_worker = None
+        self.preview_match_seq = 0
+        self.last_preview_match_at = 0
         self.preview_timer = QTimer(self)
         self.preview_timer.timeout.connect(self.update_preview)
         self.record_timer = QTimer(self)
         self.record_timer.timeout.connect(self.update_record_status)
         self.init_ui()
-        self.preview_timer.start(250)
+        self.update_preview_timer()
 
     def init_ui(self):
         layout = QVBoxLayout(self)
@@ -240,14 +426,28 @@ class RecordVideoTemplatePage(QWidget):
         settings = QHBoxLayout()
         self.show_all_templates_check = CheckBox(self.tr("显示全部已标注模板"))
         self.selected_templates_check = CheckBox(self.tr("只显示勾选模板"))
-        self.confidence_spin = DoubleSpinBox()
-        self.confidence_spin.setRange(0, 1)
-        self.confidence_spin.setSingleStep(0.05)
-        self.confidence_spin.setValue(0.5)
+        self.selected_templates_edit = LineEdit()
+        self.selected_templates_edit.setPlaceholderText(self.tr("模板名，逗号分隔"))
+        self.selected_templates_edit.setEnabled(False)
+        self.selected_templates_check.toggled.connect(self.selected_templates_edit.setEnabled)
+        self.preview_fps_edit = LineEdit()
+        self.preview_fps_edit.setValidator(QIntValidator(1, 30, self.preview_fps_edit))
+        self.preview_fps_edit.setText("8")
+        self.preview_fps_edit.setFixedWidth(72)
+        self.preview_fps_edit.textChanged.connect(self.update_preview_timer)
+        self.preview_resolution_edit = LineEdit()
+        self.preview_resolution_edit.setValidator(QIntValidator(25, 100, self.preview_resolution_edit))
+        self.preview_resolution_edit.setText("50")
+        self.preview_resolution_edit.setFixedWidth(72)
         settings.addWidget(self.show_all_templates_check)
         settings.addWidget(self.selected_templates_check)
-        settings.addWidget(BodyLabel(self.tr("置信度阈值")))
-        settings.addWidget(self.confidence_spin)
+        settings.addWidget(self.selected_templates_edit, 1)
+        settings.addWidget(BodyLabel(self.tr("预览帧率")))
+        settings.addWidget(self.preview_fps_edit)
+        settings.addWidget(BodyLabel("FPS"))
+        settings.addWidget(BodyLabel(self.tr("识别分辨率")))
+        settings.addWidget(self.preview_resolution_edit)
+        settings.addWidget(BodyLabel("%"))
         settings.addStretch(1)
         layout.addLayout(settings)
 
@@ -266,7 +466,8 @@ class RecordVideoTemplatePage(QWidget):
             settings = {
                 "show_all_templates": self.show_all_templates_check.isChecked(),
                 "selected_templates_only": self.selected_templates_check.isChecked(),
-                "confidence_threshold": self.confidence_spin.value(),
+                "preview_fps": self.preview_fps(),
+                "preview_recognition_resolution_percent": self.preview_resolution_percent(),
             }
             self.recorder.start(preview_settings=settings)
             self.start_btn.setEnabled(False)
@@ -293,6 +494,33 @@ class RecordVideoTemplatePage(QWidget):
         self.duration_label.setText(self.tr("时长 {time}").format(time=format_seconds(self.recorder.elapsed_seconds())))
         self.event_count_label.setText(self.tr("事件 {count}").format(count=self.recorder.event_count()))
 
+    def update_preview_timer(self, value=None):
+        self.preview_timer.start(max(1, round(1000 / self.preview_fps())))
+
+    def preview_fps(self):
+        return max(1, min(30, self._int_from_edit(self.preview_fps_edit, 8)))
+
+    def preview_resolution_percent(self):
+        return max(25, min(100, self._int_from_edit(self.preview_resolution_edit, 50)))
+
+    def preview_target_height(self, frame):
+        if frame is None:
+            return 0
+        percent = self.preview_resolution_percent()
+        if percent >= 100:
+            return 0
+        return max(1, round(frame.shape[0] * percent / 100))
+
+    @staticmethod
+    def _int_from_edit(edit, default):
+        text = edit.text().strip()
+        if not text:
+            return default
+        try:
+            return int(text)
+        except ValueError:
+            return default
+
     def update_preview(self):
         try:
             capture_method = getattr(og.device_manager, "capture_method", None)
@@ -300,12 +528,72 @@ class RecordVideoTemplatePage(QWidget):
             if frame is None:
                 return
             pixmap = frame_to_pixmap(frame)
+            self.schedule_template_preview_match(frame)
+            self.draw_template_preview_boxes(pixmap)
             if not pixmap.isNull():
                 self.preview_label.setPixmap(
                     pixmap.scaled(self.preview_label.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
                 )
         except Exception:
             pass
+
+    def schedule_template_preview_match(self, frame):
+        if not self.show_all_templates_check.isChecked() and not self.selected_templates_check.isChecked():
+            self.preview_match_boxes = []
+            return
+        if self.preview_match_worker is not None:
+            return
+        now = time.time()
+        if now - self.last_preview_match_at < 1:
+            return
+        feature_set = getattr(getattr(og, "executor", None), "feature_set", None)
+        if feature_set is None:
+            self.preview_match_boxes = []
+            return
+        self.last_preview_match_at = now
+        self.preview_match_seq += 1
+        worker = PreviewMatchWorker(
+            self.preview_match_seq,
+            feature_set,
+            frame.copy(),
+            selected_names=self.selected_preview_template_names(),
+            target_height=self.preview_target_height(frame),
+        )
+        worker.signals.finished.connect(self.on_preview_match_finished)
+        worker.signals.failed.connect(self.on_preview_match_failed)
+        self.preview_match_worker = worker
+        QThreadPool.globalInstance().start(worker)
+
+    def selected_preview_template_names(self):
+        if self.selected_templates_check.isChecked():
+            text = self.selected_templates_edit.text().strip()
+            return [name.strip() for name in text.replace("，", ",").split(",") if name.strip()]
+        return None
+
+    def on_preview_match_finished(self, seq, boxes):
+        if seq == self.preview_match_seq:
+            if self.show_all_templates_check.isChecked() or self.selected_templates_check.isChecked():
+                self.preview_match_boxes = boxes or []
+        self.preview_match_worker = None
+
+    def on_preview_match_failed(self, seq, message):
+        if seq == self.preview_match_seq:
+            self.preview_match_boxes = []
+        self.preview_match_worker = None
+
+    def draw_template_preview_boxes(self, pixmap):
+        if pixmap.isNull() or not self.preview_match_boxes:
+            return
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.Antialiasing)
+        for box in self.preview_match_boxes:
+            draw_outlined_rect(painter, box.x, box.y, box.width, box.height, QColor(0, 170, 255), 2)
+            name = str(getattr(box, "name", "") or "")
+            confidence = max(0, min(100, round(float(getattr(box, "confidence", 0) or 0) * 100)))
+            label = f"{name} {confidence}%" if name else f"{confidence}%"
+            if label:
+                draw_outlined_text(painter, int(box.x), max(14, int(box.y) - 5), label)
+        painter.end()
 
 
 class EditVideoTemplatePage(QWidget):
@@ -410,15 +698,24 @@ class EditVideoTemplatePage(QWidget):
         layout.addWidget(BodyLabel(self.tr("已 OCR 关键帧")))
         self.keyframe_list = QListWidget()
         self.keyframe_list.setIconSize(QPixmap(160, 90).size())
+        self.keyframe_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.keyframe_list.currentItemChanged.connect(self.on_keyframe_selected)
         layout.addWidget(self.keyframe_list, 1)
+        batch_row = QHBoxLayout()
+        select_btn = PushButton(FluentIcon.ADD, self.tr("批量挑选"))
+        select_btn.clicked.connect(lambda: self.bulk_update_selected_frames(FRAME_STATUS_SELECTED))
+        batch_row.addWidget(select_btn)
+        discard_btn = PushButton(FluentIcon.DELETE, self.tr("批量丢弃"))
+        discard_btn.clicked.connect(lambda: self.bulk_update_selected_frames(FRAME_STATUS_DISCARDED))
+        batch_row.addWidget(discard_btn)
+        layout.addLayout(batch_row)
         return panel
 
     def _build_video_panel(self):
         panel = QWidget()
         layout = QVBoxLayout(panel)
-        self.video_label = QLabel()
-        self.video_label.setAlignment(Qt.AlignCenter)
+        self.video_label = AnnotationVideoLabel()
+        self.video_label.annotation_created.connect(self.add_annotation_box)
         self.video_label.setMinimumHeight(420)
         self.video_label.setFrameShape(QFrame.StyledPanel)
         self.video_label.setStyleSheet("QLabel { background: rgba(0, 0, 0, 0.06); border-radius: 6px; }")
@@ -461,12 +758,18 @@ class EditVideoTemplatePage(QWidget):
         self.notes_edit = LineEdit()
         form.addWidget(self.notes_edit, 1, 1)
         layout.addLayout(form)
+        draft_row = QHBoxLayout()
         draft_btn = PushButton(FluentIcon.ADD_TO, self.tr("使用 OCR 框生成草稿"))
         draft_btn.clicked.connect(self.use_ocr_boxes_as_draft)
-        layout.addWidget(draft_btn)
+        draft_row.addWidget(draft_btn)
+        remove_box_btn = PushButton(FluentIcon.REMOVE, self.tr("删除最后一个框"))
+        remove_box_btn.clicked.connect(self.remove_last_annotation_box)
+        draft_row.addWidget(remove_box_btn)
+        layout.addLayout(draft_row)
         self.boxes_edit = QPlainTextEdit()
         self.boxes_edit.setPlaceholderText(self.tr("标注框 JSON，例如 [{\"label\":\"按钮\",\"bbox\":[x,y,w,h]}]"))
         self.boxes_edit.setMinimumHeight(110)
+        self.boxes_edit.textChanged.connect(self.refresh_annotation_overlay)
         layout.addWidget(self.boxes_edit)
 
         buttons = QHBoxLayout()
@@ -557,9 +860,10 @@ class EditVideoTemplatePage(QWidget):
 
     def show_video_frame(self, frame, seconds):
         pixmap = frame_to_pixmap(frame)
+        ocr_boxes = []
         if self.current_frame and abs(seconds - float(self.current_frame.get("time", 0) or 0)) < 0.25:
-            self.draw_frame_overlays(pixmap)
-        self.video_label.setPixmap(pixmap.scaled(self.video_label.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            ocr_boxes = self.current_frame.get("ocr_boxes") or []
+        self.video_label.set_frame_pixmap(pixmap, ocr_boxes, self.current_annotation_boxes())
         self.slider.blockSignals(True)
         value = int(seconds / self.duration * 1000) if self.duration > 0 else 0
         self.slider.setValue(max(0, min(1000, value)))
@@ -630,27 +934,32 @@ class EditVideoTemplatePage(QWidget):
         self.notes_edit.setText((annotation or {}).get("notes", ""))
         self.boxes_edit.setPlainText(json.dumps((annotation or {}).get("boxes", []), ensure_ascii=False, indent=2))
 
-    def draw_frame_overlays(self, pixmap):
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(QPen(QColor(220, 45, 45), 2))
-        for box in self.current_frame.get("ocr_boxes") or []:
-            bbox = box.get("bbox") or []
-            if len(bbox) == 4:
-                painter.drawRect(int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3]))
-        painter.setPen(QPen(QColor(30, 160, 90), 3))
-        for box in self.current_annotation_boxes():
-            bbox = box.get("bbox") or []
-            if len(bbox) == 4:
-                painter.drawRect(int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3]))
-        painter.end()
-
     def current_annotation_boxes(self):
         try:
             data = json.loads(self.boxes_edit.toPlainText().strip() or "[]")
             return data if isinstance(data, list) else []
         except Exception:
             return []
+
+    def refresh_annotation_overlay(self):
+        if hasattr(self, "video_label"):
+            self.video_label.set_annotation_boxes(self.current_annotation_boxes())
+
+    def add_annotation_box(self, box):
+        if not self.current_frame:
+            return
+        boxes = self.current_annotation_boxes()
+        label = self.template_name_edit.text().strip()
+        box["label"] = label
+        boxes.append(box)
+        self.boxes_edit.setPlainText(json.dumps(boxes, ensure_ascii=False, indent=2))
+
+    def remove_last_annotation_box(self):
+        boxes = self.current_annotation_boxes()
+        if not boxes:
+            return
+        boxes.pop()
+        self.boxes_edit.setPlainText(json.dumps(boxes, ensure_ascii=False, indent=2))
 
     def find_frame(self, frame_id):
         for frame in self.current_package.load_ocr_frames():
@@ -663,6 +972,52 @@ class EditVideoTemplatePage(QWidget):
             if annotation.get("frame_id") == frame_id:
                 return annotation
         return None
+
+    def selected_frame_ids(self):
+        return [
+            item.data(FRAME_ROLE)
+            for item in self.keyframe_list.selectedItems()
+            if item.data(FRAME_ROLE)
+        ]
+
+    def bulk_update_selected_frames(self, status):
+        if not self.current_package:
+            return
+        frame_ids = self.selected_frame_ids()
+        if not frame_ids:
+            alert_error(self.tr("请先选择关键帧"))
+            return
+        dialog = MessageBox(
+            self.tr("批量操作"),
+            self.tr("将影响 {count} 个关键帧，状态改为：{status}").format(count=len(frame_ids), status=status),
+            self.window(),
+        )
+        if not dialog.exec():
+            return
+        frame_id_set = set(frame_ids)
+        frames = self.current_package.load_ocr_frames()
+        for frame in frames:
+            if frame.get("id") in frame_id_set:
+                frame["status"] = status
+        annotations = self.current_package.load_annotations()
+        annotation_by_frame = {item.get("frame_id"): item for item in annotations}
+        for frame_id in frame_ids:
+            annotation = annotation_by_frame.get(frame_id)
+            if status == FRAME_STATUS_DISCARDED:
+                if annotation:
+                    annotation["status"] = FRAME_STATUS_DISCARDED
+            elif annotation is None:
+                annotations.append({
+                    "frame_id": frame_id,
+                    "status": ANNOTATION_STATUS_DRAFT,
+                    "template_name": "",
+                    "notes": "",
+                    "boxes": [],
+                })
+        self.current_package.save_ocr_frames(frames)
+        self.current_package.save_annotations(annotations)
+        self.load_keyframes()
+        alert_info(self.tr("批量操作完成: {count} 个关键帧").format(count=len(frame_ids)))
 
     def ocr_all_operation_frames(self):
         self.start_ocr_worker("all")

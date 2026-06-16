@@ -1,5 +1,6 @@
 # __init__.py
 import hashlib
+import json
 import logging
 import os
 import platform
@@ -348,6 +349,7 @@ class OK:
         if config.get('check_mutex', True):
             check_mutex()
         og.ok = self
+        self._apply_working_directory(config)
         if pyappify.app_version:
             config['version'] = pyappify.app_version
         if pyappify.app_profile:
@@ -403,6 +405,66 @@ class OK:
             logger.error(f'__init__ error', e)
             self.quit()
             raise e
+
+    def _apply_working_directory(self, config):
+        """Apply an optional per-app workspace without assuming a specific project."""
+        original_cwd = os.getcwd()
+        working_directory = self._configured_working_directory(config)
+        config["project_root"] = original_cwd
+        if not working_directory:
+            config["resolved_working_directory"] = original_cwd
+            return
+
+        if os.path.isabs(working_directory):
+            resolved = os.path.abspath(working_directory)
+        else:
+            resolved = os.path.abspath(os.path.join(original_cwd, working_directory))
+
+        os.makedirs(resolved, exist_ok=True)
+        if original_cwd not in sys.path:
+            sys.path.insert(0, original_cwd)
+        os.chdir(resolved)
+        config["resolved_working_directory"] = resolved
+        self._resolve_working_directory_path(config, ("template_matching",), "coco_feature_json", resolved)
+        self._resolve_working_directory_path(config, ("behavior_tree",), "tree_folder", resolved)
+
+    def _configured_working_directory(self, config):
+        working_directory = str(config.get("working_directory") or "").strip()
+        working_directory_config = config.get("working_directory_config")
+        if not isinstance(working_directory_config, dict):
+            return working_directory
+
+        folder = working_directory_config.get("folder")
+        name = working_directory_config.get("name")
+        key = working_directory_config.get("key")
+        if not folder or not name or not key:
+            return working_directory
+
+        config_file = os.path.join(folder, f"{name}.json")
+        try:
+            with open(config_file, "r", encoding="utf-8") as file:
+                data = json.load(file)
+            if isinstance(data, dict) and key in data:
+                return str(data.get(key) or "").strip()
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            logger.warning(f"Failed to read working directory config {config_file}: {e}")
+
+        if "default" in working_directory_config:
+            return str(working_directory_config.get("default") or "").strip()
+        return working_directory
+
+    def _resolve_working_directory_path(self, config, section_path, key, working_directory):
+        section = config
+        for section_key in section_path:
+            section = section.get(section_key) if isinstance(section, dict) else None
+        if not isinstance(section, dict):
+            return
+        path = section.get(key)
+        if not path or os.path.isabs(path):
+            return
+        section[key] = os.path.abspath(os.path.join(working_directory, path))
 
     @property
     def app(self):
